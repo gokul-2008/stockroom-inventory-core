@@ -70,6 +70,7 @@ model Tenant {
   products  Product[]
   variants  Variant[]
   serials   Serial[]
+  batches   Batch[]
   transfers Transfer[]
   counts    StockCount[]
   movements StockMovement[]
@@ -154,6 +155,7 @@ model Variant {
   createdAt DateTime @default(now())
 
   serials       Serial[]
+  batches       Batch[]
   transferLines TransferLine[]
   countLines    CountLine[]
   movements     StockMovement[]
@@ -242,22 +244,47 @@ model CountLine {
   @@unique([countId, variantId])
 }
 
+// Batch / lot of a variant, used for expiry tracking and FEFO.
+// No location here: a batch can move, so stock by location comes from StockMovement.
+model Batch {
+  id          String          @id @default(cuid())
+  companyId   String
+  company     Tenant          @relation(fields: [companyId], references: [id])
+  variantId   String
+  variant     Variant         @relation(fields: [variantId], references: [id])
+  batchNumber String
+  expiresAt   DateTime?
+  receivedAt  DateTime        @default(now())
+  createdAt   DateTime        @default(now())
+  movements   StockMovement[]
+
+  @@unique([companyId, variantId, batchNumber])
+  @@index([companyId, variantId, expiresAt])
+}
+
 // Stock ledger (bridge placeholder). Immutable: INSERT only, never UPDATE/DELETE.
 // Once Gokul's ledger module is ready, its service becomes the only writer.
 model StockMovement {
-  id         String       @id @default(cuid())
-  tenantId   String
-  tenant     Tenant       @relation(fields: [tenantId], references: [id])
-  variantId  String
-  variant    Variant      @relation(fields: [variantId], references: [id])
-  locationId String
-  location   Location     @relation(fields: [locationId], references: [id])
-  type       MovementType
-  qty        Int
-  reference  String?
-  actorId    String
-  actor      User         @relation(fields: [actorId], references: [id])
-  createdAt  DateTime     @default(now())
+  id             String       @id @default(cuid())
+  tenantId       String
+  tenant         Tenant       @relation(fields: [tenantId], references: [id])
+  variantId      String
+  variant        Variant      @relation(fields: [variantId], references: [id])
+  locationId     String
+  location       Location     @relation(fields: [locationId], references: [id])
+  type           MovementType
+  qty            Int
+  reference      String?
+  batchId        String?
+  batch          Batch?       @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  idempotencyKey String?
+  actorId        String
+  actor          User         @relation(fields: [actorId], references: [id])
+  createdAt      DateTime     @default(now())
 
+  // Repeated requests with the same key cannot create a second movement.
+  // NULLs are not compared by PostgreSQL, so movements without a key are unaffected.
+  @@unique([tenantId, idempotencyKey])
   @@index([tenantId, variantId, locationId])
+  @@index([batchId])
 }

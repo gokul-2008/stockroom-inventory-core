@@ -14,6 +14,10 @@ export interface MovementInput {
   /** Signed quantity: positive adds stock, negative removes it. */
   qty: number;
   reference?: string;
+  /** Optional batch (lot) of the variant, needed for FEFO and expiry tracking. */
+  batchId?: string;
+  /** Client-supplied key; a repeated key is rejected so the same request cannot create two movements. */
+  idempotencyKey?: string;
   actorId: string;
 }
 
