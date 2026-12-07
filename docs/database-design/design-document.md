@@ -221,7 +221,9 @@ once it has a repair outcome. Every status change is kept with who made it and w
 Requirements:
 
 1. **Second-user approval before stock is added.** A receipt is created by one user and approved by a different user.
-   No `RECEIPT` movement is written until the approval exists.
+   No `RECEIPT` movement is written until the approval exists. **Decided (Gokul, 07/12/2026):** the approving user must
+   be different from the receiving user. The receiving service enforces it, and the database has a CHECK constraint that
+   forbids the same user on both sides of one receipt.
 2. **Both users are recorded.** `GoodsReceipt` keeps the receiving user and the approving user, with timestamps for each.
 3. **No duplicate movements.** Each receipt submission carries an idempotency key (the same mechanism as section 4.4).
    A repeated submission is refused and creates no movement.
@@ -265,7 +267,6 @@ Requirements:
 - **Q3.** Add a foreign key from `Serial.locationId` to `Location`.
 - **Q4.** The platform administrator still belongs to a company, because every user needs one.
 - **Q6.** Composite company keys on `TransferLine`, `CountLine` and `ServiceOrder` (same pattern as section 3).
-- **Q7.** Receiving: the approving user must differ from the receiving user. Proposal: enforce in the receiving service and add a database check when the receiving models are implemented (Gokul).
 - **Q5.** Pending schema reviews: `User.passwordHash`, `User.isPlatformAdmin`, country of origin, service orders.
 
 ---
