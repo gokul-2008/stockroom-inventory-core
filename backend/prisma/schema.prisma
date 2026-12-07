@@ -60,20 +60,32 @@ enum MovementType {
   RETURN
 }
 
+// Service centre repair tracking, one order per device (serial).
+enum ServiceOrderStatus {
+  SENT
+  AT_SERVICE_CENTRE
+  IN_REPAIR
+  REPAIRED
+  UNREPAIRABLE
+  RETURN_SENT
+  CLOSED
+}
+
 // Retailer / tenant
 model Tenant {
-  id        String          @id @default(cuid())
-  name      String
-  createdAt DateTime        @default(now())
-  locations Location[]
-  users     User[]
-  products  Product[]
-  variants  Variant[]
-  serials   Serial[]
-  batches   Batch[]
-  transfers Transfer[]
-  counts    StockCount[]
-  movements StockMovement[]
+  id            String          @id @default(cuid())
+  name          String
+  createdAt     DateTime        @default(now())
+  locations     Location[]
+  users         User[]
+  products      Product[]
+  variants      Variant[]
+  serials       Serial[]
+  batches       Batch[]
+  transfers     Transfer[]
+  counts        StockCount[]
+  movements     StockMovement[]
+  serviceOrders ServiceOrder[]
 }
 
 model Location {
@@ -88,11 +100,13 @@ model Location {
   children  Location[]   @relation("LocationTree")
   createdAt DateTime     @default(now())
 
-  userRoles         UserRole[]
-  outboundTransfers Transfer[]      @relation("TransferFrom")
-  inboundTransfers  Transfer[]      @relation("TransferTo")
-  counts            StockCount[]
-  movements         StockMovement[]
+  userRoles             UserRole[]
+  outboundTransfers     Transfer[]      @relation("TransferFrom")
+  inboundTransfers      Transfer[]      @relation("TransferTo")
+  counts                StockCount[]
+  movements             StockMovement[]
+  serviceOrdersAtCentre ServiceOrder[]  @relation("ServiceOrderCentre")
+  serviceOrdersFrom     ServiceOrder[]  @relation("ServiceOrderOrigin")
 
   @@unique([tenantId, code])
   @@index([tenantId, type])
@@ -112,11 +126,13 @@ model User {
   createdAt       DateTime   @default(now())
   roles           UserRole[]
 
-  dispatchedTransfers Transfer[]      @relation("DispatchedBy")
-  receivedTransfers   Transfer[]      @relation("ReceivedBy")
-  countsSubmitted     StockCount[]    @relation("CountSubmittedBy")
-  approvedVariances   CountLine[]     @relation("VarianceApprovedBy")
-  movements           StockMovement[]
+  dispatchedTransfers  Transfer[]          @relation("DispatchedBy")
+  receivedTransfers    Transfer[]          @relation("ReceivedBy")
+  countsSubmitted      StockCount[]        @relation("CountSubmittedBy")
+  approvedVariances    CountLine[]         @relation("VarianceApprovedBy")
+  movements            StockMovement[]
+  serviceOrdersCreated ServiceOrder[]      @relation("ServiceOrderCreatedBy")
+  serviceOrderEvents   ServiceOrderEvent[]
 
   @@index([tenantId])
 }
@@ -172,36 +188,39 @@ model Variant {
 
 // IMEI / serial number tracking
 model Serial {
-  id           String       @id @default(cuid())
-  tenantId     String
-  tenant       Tenant       @relation(fields: [tenantId], references: [id])
-  variantId    String
-  variant      Variant      @relation(fields: [variantId], references: [id])
-  serialNumber String
-  status       SerialStatus @default(IN_STOCK)
-  locationId   String?
-  createdAt    DateTime     @default(now())
+  id            String         @id @default(cuid())
+  tenantId      String
+  tenant        Tenant         @relation(fields: [tenantId], references: [id])
+  variantId     String
+  variant       Variant        @relation(fields: [variantId], references: [id])
+  serialNumber  String
+  status        SerialStatus   @default(IN_STOCK)
+  locationId    String?
+  createdAt     DateTime       @default(now())
+  serviceOrders ServiceOrder[]
 
   @@unique([tenantId, serialNumber])
 }
 
 model Transfer {
-  id             String         @id @default(cuid())
-  tenantId       String
-  tenant         Tenant         @relation(fields: [tenantId], references: [id])
-  fromLocationId String
-  fromLocation   Location       @relation("TransferFrom", fields: [fromLocationId], references: [id])
-  toLocationId   String
-  toLocation     Location       @relation("TransferTo", fields: [toLocationId], references: [id])
-  status         TransferStatus @default(DISPATCHED)
-  reference      String?
-  dispatchedById String
-  dispatchedBy   User           @relation("DispatchedBy", fields: [dispatchedById], references: [id])
-  dispatchedAt   DateTime       @default(now())
-  receivedById   String?
-  receivedBy     User?          @relation("ReceivedBy", fields: [receivedById], references: [id])
-  receivedAt     DateTime?
-  lines          TransferLine[]
+  id                    String         @id @default(cuid())
+  tenantId              String
+  tenant                Tenant         @relation(fields: [tenantId], references: [id])
+  fromLocationId        String
+  fromLocation          Location       @relation("TransferFrom", fields: [fromLocationId], references: [id])
+  toLocationId          String
+  toLocation            Location       @relation("TransferTo", fields: [toLocationId], references: [id])
+  status                TransferStatus @default(DISPATCHED)
+  reference             String?
+  dispatchedById        String
+  dispatchedBy          User           @relation("DispatchedBy", fields: [dispatchedById], references: [id])
+  dispatchedAt          DateTime       @default(now())
+  receivedById          String?
+  receivedBy            User?          @relation("ReceivedBy", fields: [receivedById], references: [id])
+  receivedAt            DateTime?
+  lines                 TransferLine[]
+  serviceOrdersOutbound ServiceOrder[] @relation("ServiceOrderOutbound")
+  serviceOrdersReturn   ServiceOrder[] @relation("ServiceOrderReturn")
 
   @@index([tenantId, status])
 }
@@ -295,4 +314,47 @@ model StockMovement {
   @@unique([tenantId, idempotencyKey])
   @@index([tenantId, variantId, locationId])
   @@index([batchId])
+}
+
+// One device sent to a service centre. Stock moves through the transfers; this tracks the repair itself.
+model ServiceOrder {
+  id                 String              @id @default(cuid())
+  tenantId           String
+  tenant             Tenant              @relation(fields: [tenantId], references: [id])
+  serialId           String
+  serial             Serial              @relation(fields: [serialId], references: [id])
+  originLocationId   String
+  originLocation     Location            @relation("ServiceOrderOrigin", fields: [originLocationId], references: [id])
+  serviceCentreId    String
+  serviceCentre      Location            @relation("ServiceOrderCentre", fields: [serviceCentreId], references: [id])
+  status             ServiceOrderStatus  @default(SENT)
+  issue              String?
+  outboundTransferId String
+  outboundTransfer   Transfer            @relation("ServiceOrderOutbound", fields: [outboundTransferId], references: [id])
+  returnTransferId   String?
+  returnTransfer     Transfer?           @relation("ServiceOrderReturn", fields: [returnTransferId], references: [id])
+  createdById        String
+  createdBy          User                @relation("ServiceOrderCreatedBy", fields: [createdById], references: [id])
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+  closedAt           DateTime?
+  events             ServiceOrderEvent[]
+
+  @@index([tenantId, status])
+  @@index([serialId])
+}
+
+// Status history of a service order (who changed what, and when).
+model ServiceOrderEvent {
+  id             String              @id @default(cuid())
+  serviceOrderId String
+  serviceOrder   ServiceOrder        @relation(fields: [serviceOrderId], references: [id], onDelete: Cascade)
+  fromStatus     ServiceOrderStatus?
+  toStatus       ServiceOrderStatus
+  note           String?
+  actorId        String
+  actor          User                @relation(fields: [actorId], references: [id])
+  createdAt      DateTime            @default(now())
+
+  @@index([serviceOrderId])
 }

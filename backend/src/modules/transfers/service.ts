@@ -11,6 +11,14 @@ import { assertTransition } from './state.js';
 
 type Tx = Prisma.TransactionClient;
 
+export type TransferWithLines = Prisma.TransferGetPayload<{ include: { lines: true } }>;
+
+/** Optional steps run inside the same database transaction as the stock movements. */
+export interface TransferHooks {
+  onDispatched?: (tx: Tx, transfer: TransferWithLines) => Promise<void>;
+  onReceived?: (tx: Tx, transfer: TransferWithLines) => Promise<void>;
+}
+
 export interface DispatchLine {
   variantId: string;
   qty: number;
@@ -25,7 +33,7 @@ async function lockVariant(tx: Tx, variantId: string) {
 export async function dispatchTransfer(
   user: AuthUser,
   input: { fromLocationId: string; toLocationId: string; reference?: string; lines: DispatchLine[] },
-  opts?: IdempotencyOptions,
+  opts?: IdempotencyOptions & Pick<TransferHooks, 'onDispatched'>,
 ) {
   if (input.fromLocationId === input.toLocationId) {
     throw unprocessable('Source and destination cannot be the same location');
@@ -69,7 +77,9 @@ export async function dispatchTransfer(
         if (serials.length !== line.serialNumbers.length) {
           throw unprocessable(`Some serial for ${variant.sku} does not exist`);
         }
-        const bad = serials.filter((s) => s.status !== 'IN_STOCK' || s.locationId !== from.id);
+        // Devices at a service centre are AT_SERVICE_CENTRE, not IN_STOCK; they are available to be sent back.
+        const availableStatus = from.type === 'SERVICE_CENTRE' ? 'AT_SERVICE_CENTRE' : 'IN_STOCK';
+        const bad = serials.filter((s) => s.status !== availableStatus || s.locationId !== from.id);
         if (bad.length) {
           throw conflict(`Serials not available at the source location: ${bad.map((s) => s.serialNumber).join(', ')}`);
         }
@@ -114,6 +124,7 @@ export async function dispatchTransfer(
       }
     }
 
+    if (opts?.onDispatched) await opts.onDispatched(tx, transfer);
     return transfer;
   });
 }
@@ -122,7 +133,7 @@ export async function receiveTransfer(
   user: AuthUser,
   transferId: string,
   confirmed?: { variantId: string; qtyReceived: number }[],
-  opts?: IdempotencyOptions,
+  opts?: IdempotencyOptions & Pick<TransferHooks, 'onReceived'>,
 ) {
   return prisma.$transaction(async (tx) => {
     // Locks the transfer: two simultaneous receipts must not both pass the state check.
@@ -180,7 +191,7 @@ export async function receiveTransfer(
       await tx.transferLine.update({ where: { id: line.id }, data: { qtyReceived: line.qtyDispatched } });
     }
 
-    return tx.transfer.update({
+    const received = await tx.transfer.update({
       where: { id: transfer.id },
       data: {
         status: 'RECEIVED',
@@ -189,6 +200,8 @@ export async function receiveTransfer(
       },
       include: { lines: true },
     });
+    if (opts?.onReceived) await opts.onReceived(tx, received);
+    return received;
   });
 }
 
