@@ -91,3 +91,44 @@ describe('idempotency key in the ledger bridge', () => {
     expect(await balance(c, c.warehouseId)).toBe(4);
   });
 });
+
+describe('acceptance: 50 parallel stock movements on one item', () => {
+  it('50 movements written at the same time on one item and location are all stored and the balance is exact', async () => {
+    const c = await createCompany('Fifty movements');
+    const writes = Array.from({ length: 50 }, (_, i) =>
+      prisma.$transaction((tx) =>
+        recordMovement(tx, {
+          tenantId: c.tenantId,
+          variantId: c.variantId,
+          locationId: c.warehouseId,
+          type: 'RECEIPT',
+          qty: 1,
+          actorId: c.adminId,
+          idempotencyKey: `fifty-${Date.now()}-${i}`,
+        }),
+      ),
+    );
+
+    const results = await Promise.allSettled(writes);
+    expect(results.filter((r) => r.status === 'fulfilled').length).toBe(50);
+    expect(await balance(c, c.warehouseId)).toBe(50);
+  });
+
+  it('50 simultaneous dispatches of 1 unit on one item with 30 in stock: exactly 30 pass, stock ends at zero', async () => {
+    const c = await createCompany('Fifty dispatches');
+    await seedStock(c, c.warehouseId, 30);
+    const dispatch = () =>
+      api.call('POST', '/api/transfers', {
+        userId: c.adminId,
+        body: { fromLocationId: c.warehouseId, toLocationId: c.storeId, lines: [{ variantId: c.variantId, qty: 1 }] },
+      });
+
+    const results = await Promise.all(Array.from({ length: 50 }, dispatch));
+    expect(results.filter((r) => r.status === 201).length).toBe(30);
+    expect(results.filter((r) => r.status === 422).length).toBe(20);
+    expect(await balance(c, c.warehouseId)).toBe(0);
+    // Stock is in transit until received, so the store balance is still zero and 30 transfers are dispatched.
+    expect(await balance(c, c.storeId)).toBe(0);
+    expect(await prisma.transfer.count({ where: { tenantId: c.tenantId, status: 'DISPATCHED' } })).toBe(30);
+  });
+});
