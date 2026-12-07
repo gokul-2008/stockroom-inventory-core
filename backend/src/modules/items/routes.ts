@@ -147,7 +147,7 @@ itemsRouter.post('/batches', requireRole('ADMIN', 'WAREHOUSE_MANAGER'), async (r
   // A batch number is unique per company and variant; a duplicate returns 409 DUPLICATE_RECORD.
   const batch = await prisma.batch.create({
     data: {
-      companyId: tenantId,
+      tenantId,
       variantId: variant.id,
       batchNumber: parsed.data.batchNumber,
       expiresAt: parsed.data.expiresAt ? new Date(parsed.data.expiresAt) : null,
@@ -163,14 +163,14 @@ itemsRouter.get('/batches', async (req, res) => {
   const variantId = typeof req.query.variantId === 'string' ? req.query.variantId : undefined;
   res.json(
     await prisma.batch.findMany({
-      where: { companyId: tenantId, ...(variantId ? { variantId } : {}) },
+      where: { tenantId, ...(variantId ? { variantId } : {}) },
       orderBy: [{ expiresAt: { sort: 'asc', nulls: 'last' } }, { batchNumber: 'asc' }],
     }),
   );
 });
 
 itemsRouter.get('/batches/:id', async (req, res) => {
-  const batch = await prisma.batch.findFirst({ where: { id: param(req.params.id), companyId: req.user!.tenantId } });
+  const batch = await prisma.batch.findFirst({ where: { id: param(req.params.id), tenantId: req.user!.tenantId } });
   if (!batch) throw notFound('Batch');
   res.json(batch);
 });
