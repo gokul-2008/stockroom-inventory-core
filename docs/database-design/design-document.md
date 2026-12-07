@@ -77,7 +77,7 @@ company's data.
 
 **Rules**
 
-- Every top-level table has a `tenantId` column (on `Batch` it is called `companyId`, see open question Q1).
+- Every top-level table has a `tenantId` column. The company column has one name everywhere (decided by the team: `tenantId`).
 - Child rows (`TransferLine`, `CountLine`, `UserRole`, `ServiceOrderEvent`) have no `tenantId`; they are reached only
   through their parent, which is company-scoped.
 - Codes are unique **per company**, not globally: location code, SKU, barcode, serial number, batch number and
@@ -86,6 +86,20 @@ company's data.
 - Every query filters by that company. A record of another company answers **404**, not 403, so the API does not
   reveal that the record exists.
 - Platform administration (create companies and their stores) is limited to `User.isPlatformAdmin` (**pending review**).
+
+**Composite foreign keys (Gokul's review).** A foreign key on the id alone does not stop a row from pointing at a record of
+another company. So the links that carry stock are composite: the pair `(tenantId, id)` must match.
+
+| Link | Guarantees |
+|---|---|
+| `Batch (tenantId, variantId)` → `Variant (tenantId, id)` | A batch's variant belongs to the same company |
+| `StockMovement (tenantId, variantId)` → `Variant (tenantId, id)` | A movement's variant belongs to the same company |
+| `StockMovement (tenantId, batchId)` → `Batch (tenantId, id)` | A movement's batch belongs to the same company |
+| `StockMovement (batchId, variantId)` → `Batch (id, variantId)` | A movement uses its batch's own variant |
+
+Each link was shown to fail when removed from the database: without it, a cross-company movement was accepted. The
+`TransferLine`, `CountLine` and `ServiceOrder` links are still on single keys and rely on the application code; they
+are listed as open work in section 9.
 
 **Verified by integration tests** against PostgreSQL 16: another company cannot list, read, dispatch from, receive,
 count or change roles in a company's data, and its own data is unchanged after every attempt.
@@ -207,10 +221,11 @@ writes a `RECEIPT` movement with its `batchId`. The exact models will be agreed 
 
 ## 9. Open questions
 
-- **Q1.** `Batch` uses `companyId` (as requested by Gokul); every other table uses `tenantId`. Proposal: use one name everywhere before the first release.
+- **Q1.** Resolved: `Batch` now uses `tenantId`, like every other table (Gokul's review, 07/12/2026).
 - **Q2.** Demo units: add `Serial.condition` (`NEW`, `DEMO`, `REFURBISHED`) and refuse a sale as new when the unit is not `NEW`. Needs a schema change and agreement with the sales flow owner.
 - **Q3.** Add a foreign key from `Serial.locationId` to `Location`.
 - **Q4.** The platform administrator still belongs to a company, because every user needs one.
+- **Q6.** Composite company keys on `TransferLine`, `CountLine` and `ServiceOrder` (same pattern as section 3).
 - **Q5.** Pending schema reviews: `User.passwordHash`, `User.isPlatformAdmin`, country of origin, service orders.
 
 ---
