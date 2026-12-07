@@ -148,7 +148,7 @@ Not only by convention in the code:
 
 | Risk | Protection | Tested |
 |---|---|---|
-| Two people dispatch the last units at the same time | The variant row is locked (`SELECT … FOR UPDATE`) before the balance is checked | 50 parallel dispatches for 30 units: exactly 30 pass, stock never negative |
+| Two people dispatch the last units at the same time | The variant row is locked (`SELECT … FOR UPDATE`) before the balance is checked | 50 parallel dispatches for 30 units: exactly 30 pass, stock never negative (the suite also has 25 attempts for 10 units) |
 | 50 stock movements written at the same time on one item | Each write goes through the same ledger path; the database serialises the rows | 50 parallel movements: all 50 stored, balance exact |
 | The same transfer is received twice at once | The transfer row is locked; the state machine refuses a second receipt (409) | 10 parallel receipts: 1 recorded |
 | A client retries a request after a timeout | `Idempotency-Key` header → unique `(tenantId, idempotencyKey)`; the whole request is rolled back and answered `409 DUPLICATE_REQUEST` | 5 parallel copies: 1 passes |
@@ -232,6 +232,12 @@ Requirements:
 5. **Partial receipts allowed; over-receipt refused.** Accepted and rejected quantities are recorded per line; the accepted
    quantity can never exceed the ordered quantity.
 6. Each accepted line writes a `RECEIPT` movement with its `batchId` and the same company and variant (section 4.6).
+7. **Serials are created in the approval transaction.** Serial records for serialised products are created as part of
+   receipt approval, in the same database transaction as the approval and the ledger movements.
+8. **Received quantities come from approved lines.** Received quantities are calculated from the accepted quantities on
+   approved `GoodsReceiptLine` records, never from the receipt header or the purchase order.
+9. **Over-receipt is checked cumulatively.** For each purchase order line, approval is rejected if the total already
+   accepted across approved receipts, plus the quantity being approved, would exceed the ordered quantity.
 
 ---
 
