@@ -11,6 +11,7 @@ export type Role = 'ADMIN' | 'WAREHOUSE_MANAGER' | 'PICKER' | 'STORE_STAFF' | 'R
 export interface AuthUser {
   id: string;
   tenantId: string;
+  isPlatformAdmin: boolean;
   roles: { role: Role; locationId: string | null }[];
 }
 
@@ -45,7 +46,7 @@ export async function authenticate(req: Request, _res: Response, next: NextFunct
     include: { roles: { select: { role: true, locationId: true } } },
   });
   if (!user || !user.active) return next(unauthorized('Invalid user'));
-  req.user = { id: user.id, tenantId: user.tenantId, roles: user.roles };
+  req.user = { id: user.id, tenantId: user.tenantId, isPlatformAdmin: user.isPlatformAdmin, roles: user.roles };
   next();
 }
 
@@ -62,4 +63,10 @@ export function canAccessLocation(user: AuthUser, locationId: string): boolean {
   return user.roles.some(
     (r) => r.role === 'ADMIN' || r.locationId === null || r.locationId === locationId,
   );
+}
+
+/** Platform super admin only (creates companies and stores across the platform). */
+export function requirePlatformAdmin(req: Request, _res: Response, next: NextFunction) {
+  if (!req.user?.isPlatformAdmin) return next(forbidden('Only a platform administrator can do this'));
+  next();
 }

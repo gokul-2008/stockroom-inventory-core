@@ -1,5 +1,5 @@
 // Roberto C Kakui
-// Creates the initial development super admin (ADMIN role, whole company). Refuses to run in production.
+// Creates the initial development platform admin (isPlatformAdmin, plus ADMIN role in its company). Refuses to run in production.
 // Usage: DEV_ADMIN_EMAIL=... DEV_ADMIN_PASSWORD=... npm run seed:dev-admin
 import { prisma } from '../config/prisma.js';
 import { hashPassword } from '../modules/auth/password.js';
@@ -25,9 +25,12 @@ async function main() {
   }
   const passwordHash = await hashPassword(password);
   const user = existing
-    ? await prisma.user.update({ where: { id: existing.id }, data: { passwordHash, active: true } })
+    ? await prisma.user.update({
+        where: { id: existing.id },
+        data: { passwordHash, active: true, isPlatformAdmin: true },
+      })
     : await prisma.user.create({
-        data: { tenantId: tenant.id, email, name: 'Development admin', passwordHash },
+        data: { tenantId: tenant.id, email, name: 'Development admin', passwordHash, isPlatformAdmin: true },
       });
 
   const hasAdminRole = await prisma.userRole.findFirst({

@@ -99,16 +99,18 @@ model Location {
 }
 
 model User {
-  id           String     @id @default(cuid())
-  tenantId     String
-  tenant       Tenant     @relation(fields: [tenantId], references: [id])
-  email        String     @unique
-  name         String
+  id              String     @id @default(cuid())
+  tenantId        String
+  tenant          Tenant     @relation(fields: [tenantId], references: [id])
+  email           String     @unique
+  name            String
   // Hash produced by src/modules/auth/password.ts. Null until the user has a password set.
-  passwordHash String?
-  active       Boolean    @default(true)
-  createdAt    DateTime   @default(now())
-  roles        UserRole[]
+  passwordHash    String?
+  // Platform super admin: may create companies. Not tied to a company role.
+  isPlatformAdmin Boolean    @default(false)
+  active          Boolean    @default(true)
+  createdAt       DateTime   @default(now())
+  roles           UserRole[]
 
   dispatchedTransfers Transfer[]      @relation("DispatchedBy")
   receivedTransfers   Transfer[]      @relation("ReceivedBy")
