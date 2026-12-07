@@ -123,3 +123,54 @@ itemsRouter.post('/variants/:id/serials', requireRole('ADMIN', 'WAREHOUSE_MANAGE
   });
   res.status(201).json({ created: parsed.data.serialNumbers.length });
 });
+
+// Batches (lots) of a variant, with expiry dates used for FEFO. Stock per batch comes from the ledger.
+const batchSchema = z
+  .object({
+    variantId: z.string().min(1),
+    batchNumber: z.string().trim().min(1).max(60),
+    expiresAt: z.string().datetime().optional(),
+    receivedAt: z.string().datetime().optional(),
+  })
+  .refine((b) => !b.expiresAt || !b.receivedAt || new Date(b.expiresAt) > new Date(b.receivedAt), {
+    message: 'expiresAt must be after receivedAt',
+    path: ['expiresAt'],
+  });
+
+itemsRouter.post('/batches', requireRole('ADMIN', 'WAREHOUSE_MANAGER'), async (req, res) => {
+  const parsed = batchSchema.safeParse(req.body);
+  if (!parsed.success) throw validationError(parsed.error.flatten());
+  const { tenantId } = req.user!;
+  const variant = await prisma.variant.findFirst({ where: { id: parsed.data.variantId, tenantId } });
+  if (!variant) throw notFound('Variant');
+
+  // A batch number is unique per company and variant; a duplicate returns 409 DUPLICATE_RECORD.
+  const batch = await prisma.batch.create({
+    data: {
+      companyId: tenantId,
+      variantId: variant.id,
+      batchNumber: parsed.data.batchNumber,
+      expiresAt: parsed.data.expiresAt ? new Date(parsed.data.expiresAt) : null,
+      receivedAt: parsed.data.receivedAt ? new Date(parsed.data.receivedAt) : undefined,
+    },
+  });
+  res.status(201).json(batch);
+});
+
+// Earliest expiry first (FEFO order); batches without an expiry date come last.
+itemsRouter.get('/batches', async (req, res) => {
+  const { tenantId } = req.user!;
+  const variantId = typeof req.query.variantId === 'string' ? req.query.variantId : undefined;
+  res.json(
+    await prisma.batch.findMany({
+      where: { companyId: tenantId, ...(variantId ? { variantId } : {}) },
+      orderBy: [{ expiresAt: { sort: 'asc', nulls: 'last' } }, { batchNumber: 'asc' }],
+    }),
+  );
+});
+
+itemsRouter.get('/batches/:id', async (req, res) => {
+  const batch = await prisma.batch.findFirst({ where: { id: param(req.params.id), companyId: req.user!.tenantId } });
+  if (!batch) throw notFound('Batch');
+  res.json(batch);
+});
