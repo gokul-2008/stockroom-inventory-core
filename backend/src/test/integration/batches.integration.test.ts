@@ -34,7 +34,7 @@ describe('creating batches', () => {
       body: { variantId: company.variantId, batchNumber: 'L-100', expiresAt: days(30) },
     });
     expect(res.status).toBe(201);
-    expect(res.body.companyId).toBe(company.tenantId);
+    expect(res.body.tenantId).toBe(company.tenantId);
     expect(res.body.batchNumber).toBe('L-100');
   });
 
