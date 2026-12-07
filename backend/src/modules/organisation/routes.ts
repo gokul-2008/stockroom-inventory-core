@@ -4,7 +4,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../../config/prisma.js';
 import { requireRole } from '../../middleware/auth.js';
-import { validationError, notFound, unprocessable } from '../../utils/errors.js';
+import { conflict, notFound, unprocessable, validationError } from '../../utils/errors.js';
 import { param } from '../../utils/params.js';
 
 export const organisationRouter = Router();
@@ -68,14 +68,40 @@ organisationRouter.post('/users/:id/roles', requireRole('ADMIN'), async (req, re
 
   const user = await prisma.user.findFirst({ where: { id: param(req.params.id), tenantId } });
   if (!user) throw notFound('User');
-  if (parsed.data.locationId) {
-    const loc = await prisma.location.findFirst({ where: { id: parsed.data.locationId, tenantId } });
+  const locationId = parsed.data.locationId ?? null;
+  if (locationId) {
+    const loc = await prisma.location.findFirst({ where: { id: locationId, tenantId } });
     if (!loc) throw notFound('Location');
   }
 
-  res.status(201).json(
-    await prisma.userRole.create({
-      data: { userId: user.id, role: parsed.data.role, locationId: parsed.data.locationId ?? null },
-    }),
-  );
+  // The database cannot block duplicates when locationId is null (whole-company role), so check here.
+  const existing = await prisma.userRole.findFirst({
+    where: { userId: user.id, role: parsed.data.role, locationId },
+  });
+  if (existing) throw conflict('User already has this role in this scope');
+
+  res.status(201).json(await prisma.userRole.create({ data: { userId: user.id, role: parsed.data.role, locationId } }));
+});
+
+// Removes a role. Protects the company: nobody removes their own administrator role,
+// and the last administrator of a company cannot be removed.
+organisationRouter.delete('/users/:id/roles/:roleId', requireRole('ADMIN'), async (req, res) => {
+  const { tenantId, id: actorId } = req.user!;
+  const userId = param(req.params.id);
+  const roleId = param(req.params.roleId);
+
+  const userRole = await prisma.userRole.findFirst({
+    where: { id: roleId, userId, user: { tenantId } },
+  });
+  if (!userRole) throw notFound('Role');
+
+  if (userRole.role === 'ADMIN') {
+    if (userId === actorId) throw conflict('You cannot remove your own administrator role');
+    // Defensive: an actor is always an administrator too, so this rarely triggers; kept as a safety net.
+    const adminCount = await prisma.userRole.count({ where: { role: 'ADMIN', user: { tenantId } } });
+    if (adminCount <= 1) throw conflict('A company must keep at least one administrator');
+  }
+
+  await prisma.userRole.delete({ where: { id: roleId } });
+  res.status(204).end();
 });
