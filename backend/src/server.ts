@@ -4,6 +4,7 @@ import { authRouter } from './modules/auth/routes.js';
 import { authenticate } from './middleware/auth.js';
 import { countsRouter } from './modules/counts/routes.js';
 import { itemsRouter } from './modules/items/routes.js';
+import { ledgerRouter } from './modules/ledger/routes.js';
 import { organisationRouter } from './modules/organisation/routes.js';
 import { serviceReturnsRouter } from './modules/service-returns/routes.js';
 import { transfersRouter } from './modules/transfers/routes.js';
@@ -22,6 +23,7 @@ export function createApp() {
   app.use('/api', authenticate);
   app.use('/api/organisation', organisationRouter);
   app.use('/api/items', itemsRouter);
+  app.use('/api/ledger', ledgerRouter);
   app.use('/api/transfers', transfersRouter);
   app.use('/api/counts', countsRouter);
   app.use('/api/service-returns', serviceReturnsRouter);
