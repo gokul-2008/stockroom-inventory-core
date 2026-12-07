@@ -148,7 +148,7 @@ Not only by convention in the code:
 
 | Risk | Protection | Tested |
 |---|---|---|
-| Two people dispatch the last units at the same time | The variant row is locked (`SELECT … FOR UPDATE`) before the balance is checked | 50 parallel dispatches for 30 units: exactly 30 pass, stock never negative (the suite also has 25 attempts for 10 units) |
+| Concurrent dispatch requests compete for limited stock | The variant row is locked (`SELECT … FOR UPDATE`) before the balance is checked | [Integration test](https://github.com/gokul-2008/stockroom-inventory-core/blob/dbc32fbcf5d611896be11aaaed58351808bf62ba/backend/src/test/integration/concurrency.integration.test.ts#L117-L132): 50 concurrent requests for one unit each, with 30 units in stock. Exactly 30 succeed, 20 are rejected, and the source balance ends at zero. |
 | 50 stock movements written at the same time on one item | Each write goes through the same ledger path; the database serialises the rows | 50 parallel movements: all 50 stored, balance exact |
 | The same transfer is received twice at once | The transfer row is locked; the state machine refuses a second receipt (409) | 10 parallel receipts: 1 recorded |
 | A client retries a request after a timeout | `Idempotency-Key` header → unique `(tenantId, idempotencyKey)`; the whole request is rolled back and answered `409 DUPLICATE_REQUEST` | 5 parallel copies: 1 passes |
