@@ -78,7 +78,11 @@ export interface ApiResponse {
 }
 
 export interface TestServer {
-  call(method: string, path: string, opts?: { userId?: string; body?: unknown }): Promise<ApiResponse>;
+  call(
+    method: string,
+    path: string,
+    opts?: { userId?: string; body?: unknown; headers?: Record<string, string> },
+  ): Promise<ApiResponse>;
   close(): Promise<void>;
   baseUrl: string;
 }
@@ -92,7 +96,7 @@ export async function startServer(): Promise<TestServer> {
 
   return {
     async call(method, path, opts = {}) {
-      const headers: Record<string, string> = {};
+      const headers: Record<string, string> = { ...(opts.headers ?? {}) };
       if (opts.userId) headers['x-user-id'] = opts.userId;
       if (opts.body !== undefined) headers['content-type'] = 'application/json';
       const res = await fetch(base + path, {

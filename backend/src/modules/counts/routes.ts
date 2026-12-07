@@ -3,6 +3,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { requireRole } from '../../middleware/auth.js';
 import { validationError } from '../../utils/errors.js';
+import { idempotencyFrom } from '../../utils/idempotency.js';
 import { param } from '../../utils/params.js';
 import { closeCount, createCount, decideVariance, recordCountLine, submitCount } from './service.js';
 
@@ -35,7 +36,15 @@ countsRouter.post(
   async (req, res) => {
     const parsed = decisionSchema.safeParse(req.body);
     if (!parsed.success) throw validationError(parsed.error.flatten());
-    res.json(await decideVariance(req.user!, param(req.params.id), param(req.params.lineId), parsed.data.decision));
+    res.json(
+      await decideVariance(
+        req.user!,
+        param(req.params.id),
+        param(req.params.lineId),
+        parsed.data.decision,
+        idempotencyFrom(req),
+      ),
+    );
   },
 );
 

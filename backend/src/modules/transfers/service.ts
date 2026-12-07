@@ -6,6 +6,7 @@ import { prisma } from '../../config/prisma.js';
 import { type AuthUser, canAccessLocation } from '../../middleware/auth.js';
 import { conflict, forbidden, notFound, unprocessable } from '../../utils/errors.js';
 import { onHand, recordMovement } from '../stock-ledger-bridge/index.js';
+import { movementKey, type IdempotencyOptions } from '../../utils/idempotency.js';
 import { assertTransition } from './state.js';
 
 type Tx = Prisma.TransactionClient;
@@ -24,6 +25,7 @@ async function lockVariant(tx: Tx, variantId: string) {
 export async function dispatchTransfer(
   user: AuthUser,
   input: { fromLocationId: string; toLocationId: string; reference?: string; lines: DispatchLine[] },
+  opts?: IdempotencyOptions,
 ) {
   if (input.fromLocationId === input.toLocationId) {
     throw unprocessable('Source and destination cannot be the same location');
@@ -93,7 +95,7 @@ export async function dispatchTransfer(
       include: { lines: true },
     });
 
-    for (const line of input.lines) {
+    for (const [index, line] of input.lines.entries()) {
       await recordMovement(tx, {
         tenantId: user.tenantId,
         variantId: line.variantId,
@@ -102,6 +104,7 @@ export async function dispatchTransfer(
         qty: -line.qty,
         reference: transfer.id,
         actorId: user.id,
+        idempotencyKey: movementKey(opts, 'TRANSFER_OUT', index),
       });
       if (line.serialNumbers?.length) {
         await tx.serial.updateMany({
@@ -119,6 +122,7 @@ export async function receiveTransfer(
   user: AuthUser,
   transferId: string,
   confirmed?: { variantId: string; qtyReceived: number }[],
+  opts?: IdempotencyOptions,
 ) {
   return prisma.$transaction(async (tx) => {
     // Locks the transfer: two simultaneous receipts must not both pass the state check.
@@ -153,7 +157,7 @@ export async function receiveTransfer(
     }
 
     const isServiceCentre = transfer.toLocation.type === 'SERVICE_CENTRE';
-    for (const line of transfer.lines) {
+    for (const [index, line] of transfer.lines.entries()) {
       await recordMovement(tx, {
         tenantId: user.tenantId,
         variantId: line.variantId,
@@ -162,6 +166,7 @@ export async function receiveTransfer(
         qty: line.qtyDispatched,
         reference: transfer.id,
         actorId: user.id,
+        idempotencyKey: movementKey(opts, 'TRANSFER_IN', index),
       });
       if (line.serialNumbers.length) {
         await tx.serial.updateMany({
