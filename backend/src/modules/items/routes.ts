@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { prisma } from '../../config/prisma.js';
 import { requireRole } from '../../middleware/auth.js';
 import { validationError, conflict, notFound } from '../../utils/errors.js';
+import { countryCode } from '../../utils/country.js';
 import { param } from '../../utils/params.js';
 
 export const itemsRouter = Router();
@@ -20,6 +21,7 @@ const productSchema = z.object({
   name: z.string().min(1).max(160),
   uom: z.string().min(1).max(10).default('EA'),
   perishable: z.boolean().default(false),
+  countryOfOrigin: countryCode.optional(),
   variants: z.array(variantInput).min(1),
 });
 
@@ -131,6 +133,7 @@ const batchSchema = z
     batchNumber: z.string().trim().min(1).max(60),
     expiresAt: z.string().datetime().optional(),
     receivedAt: z.string().datetime().optional(),
+    countryOfOrigin: countryCode.optional(),
   })
   .refine((b) => !b.expiresAt || !b.receivedAt || new Date(b.expiresAt) > new Date(b.receivedAt), {
     message: 'expiresAt must be after receivedAt',
@@ -152,6 +155,7 @@ itemsRouter.post('/batches', requireRole('ADMIN', 'WAREHOUSE_MANAGER'), async (r
       batchNumber: parsed.data.batchNumber,
       expiresAt: parsed.data.expiresAt ? new Date(parsed.data.expiresAt) : null,
       receivedAt: parsed.data.receivedAt ? new Date(parsed.data.receivedAt) : undefined,
+      countryOfOrigin: parsed.data.countryOfOrigin ?? null,
     },
   });
   res.status(201).json(batch);

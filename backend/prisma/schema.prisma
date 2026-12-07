@@ -134,14 +134,16 @@ model UserRole {
 }
 
 model Product {
-  id         String    @id @default(cuid())
-  tenantId   String
-  tenant     Tenant    @relation(fields: [tenantId], references: [id])
-  name       String
-  uom        String    @default("EA")
-  perishable Boolean   @default(false)
-  createdAt  DateTime  @default(now())
-  variants   Variant[]
+  id              String    @id @default(cuid())
+  tenantId        String
+  tenant          Tenant    @relation(fields: [tenantId], references: [id])
+  name            String
+  uom             String    @default("EA")
+  perishable      Boolean   @default(false)
+  // ISO 3166-1 alpha-2 default origin (e.g. CN). The actual origin of a lot is on Batch.
+  countryOfOrigin String?
+  createdAt       DateTime  @default(now())
+  variants        Variant[]
 
   @@index([tenantId])
 }
@@ -251,16 +253,18 @@ model CountLine {
 // Batch / lot of a variant, used for expiry tracking and FEFO.
 // No location here: a batch can move, so stock by location comes from StockMovement.
 model Batch {
-  id          String          @id @default(cuid())
-  companyId   String
-  company     Tenant          @relation(fields: [companyId], references: [id])
-  variantId   String
-  variant     Variant         @relation(fields: [variantId], references: [id])
-  batchNumber String
-  expiresAt   DateTime?
-  receivedAt  DateTime        @default(now())
-  createdAt   DateTime        @default(now())
-  movements   StockMovement[]
+  id              String          @id @default(cuid())
+  companyId       String
+  company         Tenant          @relation(fields: [companyId], references: [id])
+  variantId       String
+  variant         Variant         @relation(fields: [variantId], references: [id])
+  batchNumber     String
+  expiresAt       DateTime?
+  receivedAt      DateTime        @default(now())
+  // ISO 3166-1 alpha-2 origin of this lot, recorded at receipt.
+  countryOfOrigin String?
+  createdAt       DateTime        @default(now())
+  movements       StockMovement[]
 
   @@unique([companyId, variantId, batchNumber])
   @@index([companyId, variantId, expiresAt])
