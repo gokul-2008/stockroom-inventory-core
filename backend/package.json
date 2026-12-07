@@ -14,7 +14,8 @@
     "test": "vitest run",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
-    "test:integration": "vitest run --config vitest.integration.config.ts"
+    "test:integration": "vitest run --config vitest.integration.config.ts",
+    "seed:dev-admin": "tsx src/scripts/seed-dev-admin.ts"
   },
   "dependencies": {
     "@prisma/client": "6.19.3",

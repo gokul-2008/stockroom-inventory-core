@@ -80,6 +80,7 @@ export interface ApiResponse {
 export interface TestServer {
   call(method: string, path: string, opts?: { userId?: string; body?: unknown }): Promise<ApiResponse>;
   close(): Promise<void>;
+  baseUrl: string;
 }
 
 /** Starts the real Express app on a random port and returns a small HTTP client. */
@@ -102,6 +103,7 @@ export async function startServer(): Promise<TestServer> {
       const text = await res.text();
       return { status: res.status, body: text ? JSON.parse(text) : null };
     },
+    baseUrl: base,
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   };
 }

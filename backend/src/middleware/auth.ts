@@ -1,8 +1,9 @@
 // Roberto C Kakui
-// TEMPORARY authentication for development: the user is identified by the `x-user-id` header.
-// Must be replaced by real login (JWT/session) before any deployment.
+// Authentication: JWT bearer token. The x-user-id header is accepted only when AUTH_DEV_HEADER=true
+// and NODE_ENV is not production (local testing, as agreed with the team).
 import type { NextFunction, Request, Response } from 'express';
 import { prisma } from '../config/prisma.js';
+import { verifyToken } from '../modules/auth/token.js';
 import { forbidden, unauthorized } from '../utils/errors.js';
 
 export type Role = 'ADMIN' | 'WAREHOUSE_MANAGER' | 'PICKER' | 'STORE_STAFF' | 'READ_ONLY';
@@ -22,9 +23,23 @@ declare global {
   }
 }
 
+function devHeaderAllowed(): boolean {
+  return process.env.AUTH_DEV_HEADER === 'true' && process.env.NODE_ENV !== 'production';
+}
+
 export async function authenticate(req: Request, _res: Response, next: NextFunction) {
-  const userId = req.header('x-user-id');
-  if (!userId) return next(unauthorized());
+  const authorization = req.header('authorization');
+  let userId: string | null = null;
+
+  if (authorization?.startsWith('Bearer ')) {
+    userId = verifyToken(authorization.slice(7).trim());
+    if (!userId) return next(unauthorized('Invalid or expired token'));
+  } else if (devHeaderAllowed() && req.header('x-user-id')) {
+    userId = req.header('x-user-id')!;
+  } else {
+    return next(unauthorized());
+  }
+
   const user = await prisma.user.findUnique({
     where: { id: userId },
     include: { roles: { select: { role: true, locationId: true } } },
