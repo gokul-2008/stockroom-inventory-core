@@ -164,6 +164,8 @@ model Variant {
 
   @@unique([tenantId, sku])
   @@unique([tenantId, barcode])
+  // Target for composite foreign keys: a child row must belong to the same company as its variant.
+  @@unique([tenantId, id])
 }
 
 // IMEI / serial number tracking
@@ -250,18 +252,23 @@ model CountLine {
 // No location here: a batch can move, so stock by location comes from StockMovement.
 model Batch {
   id          String          @id @default(cuid())
-  companyId   String
-  company     Tenant          @relation(fields: [companyId], references: [id])
+  tenantId    String
+  tenant      Tenant          @relation(fields: [tenantId], references: [id])
   variantId   String
-  variant     Variant         @relation(fields: [variantId], references: [id])
+  // Composite FK: the batch's variant must belong to the same company.
+  variant     Variant         @relation(fields: [tenantId, variantId], references: [tenantId, id])
   batchNumber String
   expiresAt   DateTime?
   receivedAt  DateTime        @default(now())
   createdAt   DateTime        @default(now())
   movements   StockMovement[]
+  movementsOfVariant StockMovement[] @relation("MovementBatchVariant")
 
-  @@unique([companyId, variantId, batchNumber])
-  @@index([companyId, variantId, expiresAt])
+  @@unique([tenantId, variantId, batchNumber])
+  @@index([tenantId, variantId, expiresAt])
+  // Targets for composite foreign keys from StockMovement.
+  @@unique([tenantId, id])
+  @@unique([id, variantId])
 }
 
 // Stock ledger (bridge placeholder). Immutable: INSERT only, never UPDATE/DELETE.
@@ -271,14 +278,18 @@ model StockMovement {
   tenantId       String
   tenant         Tenant       @relation(fields: [tenantId], references: [id])
   variantId      String
-  variant        Variant      @relation(fields: [variantId], references: [id])
+  // Composite FK: the variant must belong to the same company as the movement.
+  variant        Variant      @relation(fields: [tenantId, variantId], references: [tenantId, id])
   locationId     String
   location       Location     @relation(fields: [locationId], references: [id])
   type           MovementType
   qty            Int
   reference      String?
   batchId        String?
-  batch          Batch?       @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  // Composite FK: the movement's batch must belong to the same company.
+  batch          Batch?       @relation(fields: [tenantId, batchId], references: [tenantId, id], onDelete: Restrict)
+  // Composite FK: the movement's variant must be the batch's variant.
+  batchOfVariant Batch?      @relation("MovementBatchVariant", fields: [batchId, variantId], references: [id, variantId], onDelete: Restrict)
   idempotencyKey String?
   actorId        String
   actor          User         @relation(fields: [actorId], references: [id])
