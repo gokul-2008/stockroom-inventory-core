@@ -148,7 +148,8 @@ Not only by convention in the code:
 
 | Risk | Protection | Tested |
 |---|---|---|
-| Two people dispatch the last units at the same time | The variant row is locked (`SELECT … FOR UPDATE`) before the balance is checked | 25 parallel dispatches for 10 units: exactly 10 pass, stock never negative |
+| Two people dispatch the last units at the same time | The variant row is locked (`SELECT … FOR UPDATE`) before the balance is checked | 50 parallel dispatches for 30 units: exactly 30 pass, stock never negative |
+| 50 stock movements written at the same time on one item | Each write goes through the same ledger path; the database serialises the rows | 50 parallel movements: all 50 stored, balance exact |
 | The same transfer is received twice at once | The transfer row is locked; the state machine refuses a second receipt (409) | 10 parallel receipts: 1 recorded |
 | A client retries a request after a timeout | `Idempotency-Key` header → unique `(tenantId, idempotencyKey)`; the whole request is rolled back and answered `409 DUPLICATE_REQUEST` | 5 parallel copies: 1 passes |
 
@@ -156,7 +157,33 @@ The dispatch and receipt tests were also run with their lock removed, and the te
 company filter removed: each one failed, which proves the tests catch the problem. The idempotency test has enough
 stock for every copy to pass, so it would fail without the key.
 
-### 4.5 Ownership
+### 4.5 Balances: per variant and location, and per batch
+
+Two balances are derived from the same rows:
+
+```
+on hand (variant, location)          = SUM(qty) WHERE tenantId, variantId, locationId
+on hand (variant, location, batch)   = SUM(qty) WHERE tenantId, variantId, locationId, batchId
+```
+
+The second one feeds FEFO: the ledger allocates from the batch with the earliest `expiresAt` that still has stock at
+the location. Movements with no batch count only in the first balance. The batch-level balance must always add up to
+the variant-level balance (movements without a batch are the difference).
+
+### 4.6 How the ledger checks batch, company and variant
+
+The checks are done by the database, not only by code (composite foreign keys, migrations `20261207130000` to
+`20261207150000`):
+
+- A movement's variant belongs to the movement's company: `(tenantId, variantId)` → `Variant (tenantId, id)`.
+- A movement's batch belongs to the movement's company: `(tenantId, batchId)` → `Batch (tenantId, id)`.
+- A movement's variant is the batch's variant: `(batchId, variantId)` → `Batch (id, variantId)`.
+- A batch's variant belongs to the batch's company: `(tenantId, variantId)` → `Variant (tenantId, id)`.
+
+A write that breaks any of these is refused by PostgreSQL, whatever the application code does. Each one was tested by
+removing the constraint and seeing the bad write go through.
+
+### 4.7 Ownership
 
 The ledger service and its business rules (receiving, FEFO allocation, second-user approval of receipts) belong to
 Gokul. This document fixes the **table and the guarantees**; the service will be connected through the bridge.
@@ -188,9 +215,21 @@ automatically; any other variance waits for a manager. Approval writes one `ADJU
 Statuses that follow the transfers are written in the same transaction as the movement. A unit can only be sent back
 once it has a repair outcome. Every status change is kept with who made it and when.
 
-**Receiving (Gokul, proposed).** `PurchaseOrder`, `PurchaseOrderLine`, `GoodsReceipt`, `GoodsReceiptLine`. Approval
-happens before any movement is written; partial receipts are allowed; over-receipt is refused. Each accepted line
-writes a `RECEIPT` movement with its `batchId`. The exact models will be agreed in a separate proposal.
+**Receiving (owned by Gokul; requirements agreed in review).** Models: `PurchaseOrder`, `PurchaseOrderLine`,
+`GoodsReceipt`, `GoodsReceiptLine`. The exact models will be agreed in a separate proposal.
+
+Requirements:
+
+1. **Second-user approval before stock is added.** A receipt is created by one user and approved by a different user.
+   No `RECEIPT` movement is written until the approval exists.
+2. **Both users are recorded.** `GoodsReceipt` keeps the receiving user and the approving user, with timestamps for each.
+3. **No duplicate movements.** Each receipt submission carries an idempotency key (the same mechanism as section 4.4).
+   A repeated submission is refused and creates no movement.
+4. **Approval and movements in one transaction.** Marking the receipt approved and writing its `RECEIPT` movements happen
+   in the same database transaction: either both are stored or neither is.
+5. **Partial receipts allowed; over-receipt refused.** Accepted and rejected quantities are recorded per line; the accepted
+   quantity can never exceed the ordered quantity.
+6. Each accepted line writes a `RECEIPT` movement with its `batchId` and the same company and variant (section 4.6).
 
 ---
 
@@ -226,6 +265,7 @@ writes a `RECEIPT` movement with its `batchId`. The exact models will be agreed 
 - **Q3.** Add a foreign key from `Serial.locationId` to `Location`.
 - **Q4.** The platform administrator still belongs to a company, because every user needs one.
 - **Q6.** Composite company keys on `TransferLine`, `CountLine` and `ServiceOrder` (same pattern as section 3).
+- **Q7.** Receiving: the approving user must differ from the receiving user. Proposal: enforce in the receiving service and add a database check when the receiving models are implemented (Gokul).
 - **Q5.** Pending schema reviews: `User.passwordHash`, `User.isPlatformAdmin`, country of origin, service orders.
 
 ---
