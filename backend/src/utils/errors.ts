@@ -35,6 +35,12 @@ export const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
     return;
   }
   if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
+    if (JSON.stringify(err.meta ?? {}).includes('idempotencyKey')) {
+      res
+        .status(409)
+        .json(errorBody('DUPLICATE_REQUEST', 'This request was already processed (same Idempotency-Key)'));
+      return;
+    }
     res
       .status(409)
       .json(errorBody('DUPLICATE_RECORD', 'A record with these unique values already exists', err.meta));

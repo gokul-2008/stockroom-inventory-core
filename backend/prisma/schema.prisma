@@ -60,20 +60,32 @@ enum MovementType {
   RETURN
 }
 
+// Service centre repair tracking, one order per device (serial).
+enum ServiceOrderStatus {
+  SENT
+  AT_SERVICE_CENTRE
+  IN_REPAIR
+  REPAIRED
+  UNREPAIRABLE
+  RETURN_SENT
+  CLOSED
+}
+
 // Retailer / tenant
 model Tenant {
-  id        String          @id @default(cuid())
-  name      String
-  createdAt DateTime        @default(now())
-  locations Location[]
-  users     User[]
-  products  Product[]
-  variants  Variant[]
-  serials   Serial[]
-  batches   Batch[]
-  transfers Transfer[]
-  counts    StockCount[]
-  movements StockMovement[]
+  id            String          @id @default(cuid())
+  name          String
+  createdAt     DateTime        @default(now())
+  locations     Location[]
+  users         User[]
+  products      Product[]
+  variants      Variant[]
+  serials       Serial[]
+  batches       Batch[]
+  transfers     Transfer[]
+  counts        StockCount[]
+  movements     StockMovement[]
+  serviceOrders ServiceOrder[]
 }
 
 model Location {
@@ -88,33 +100,39 @@ model Location {
   children  Location[]   @relation("LocationTree")
   createdAt DateTime     @default(now())
 
-  userRoles         UserRole[]
-  outboundTransfers Transfer[]      @relation("TransferFrom")
-  inboundTransfers  Transfer[]      @relation("TransferTo")
-  counts            StockCount[]
-  movements         StockMovement[]
+  userRoles             UserRole[]
+  outboundTransfers     Transfer[]      @relation("TransferFrom")
+  inboundTransfers      Transfer[]      @relation("TransferTo")
+  counts                StockCount[]
+  movements             StockMovement[]
+  serviceOrdersAtCentre ServiceOrder[]  @relation("ServiceOrderCentre")
+  serviceOrdersFrom     ServiceOrder[]  @relation("ServiceOrderOrigin")
 
   @@unique([tenantId, code])
   @@index([tenantId, type])
 }
 
 model User {
-  id           String     @id @default(cuid())
-  tenantId     String
-  tenant       Tenant     @relation(fields: [tenantId], references: [id])
-  email        String     @unique
-  name         String
+  id              String     @id @default(cuid())
+  tenantId        String
+  tenant          Tenant     @relation(fields: [tenantId], references: [id])
+  email           String     @unique
+  name            String
   // Hash produced by src/modules/auth/password.ts. Null until the user has a password set.
-  passwordHash String?
-  active       Boolean    @default(true)
-  createdAt    DateTime   @default(now())
-  roles        UserRole[]
+  passwordHash    String?
+  // Platform super admin: may create companies. Not tied to a company role.
+  isPlatformAdmin Boolean    @default(false)
+  active          Boolean    @default(true)
+  createdAt       DateTime   @default(now())
+  roles           UserRole[]
 
-  dispatchedTransfers Transfer[]      @relation("DispatchedBy")
-  receivedTransfers   Transfer[]      @relation("ReceivedBy")
-  countsSubmitted     StockCount[]    @relation("CountSubmittedBy")
-  approvedVariances   CountLine[]     @relation("VarianceApprovedBy")
-  movements           StockMovement[]
+  dispatchedTransfers  Transfer[]          @relation("DispatchedBy")
+  receivedTransfers    Transfer[]          @relation("ReceivedBy")
+  countsSubmitted      StockCount[]        @relation("CountSubmittedBy")
+  approvedVariances    CountLine[]         @relation("VarianceApprovedBy")
+  movements            StockMovement[]
+  serviceOrdersCreated ServiceOrder[]      @relation("ServiceOrderCreatedBy")
+  serviceOrderEvents   ServiceOrderEvent[]
 
   @@index([tenantId])
 }
@@ -132,14 +150,16 @@ model UserRole {
 }
 
 model Product {
-  id         String    @id @default(cuid())
-  tenantId   String
-  tenant     Tenant    @relation(fields: [tenantId], references: [id])
-  name       String
-  uom        String    @default("EA")
-  perishable Boolean   @default(false)
-  createdAt  DateTime  @default(now())
-  variants   Variant[]
+  id              String    @id @default(cuid())
+  tenantId        String
+  tenant          Tenant    @relation(fields: [tenantId], references: [id])
+  name            String
+  uom             String    @default("EA")
+  perishable      Boolean   @default(false)
+  // ISO 3166-1 alpha-2 default origin (e.g. CN). The actual origin of a lot is on Batch.
+  countryOfOrigin String?
+  createdAt       DateTime  @default(now())
+  variants        Variant[]
 
   @@index([tenantId])
 }
@@ -164,40 +184,45 @@ model Variant {
 
   @@unique([tenantId, sku])
   @@unique([tenantId, barcode])
+  // Target for composite foreign keys: a child row must belong to the same company as its variant.
+  @@unique([tenantId, id])
 }
 
 // IMEI / serial number tracking
 model Serial {
-  id           String       @id @default(cuid())
-  tenantId     String
-  tenant       Tenant       @relation(fields: [tenantId], references: [id])
-  variantId    String
-  variant      Variant      @relation(fields: [variantId], references: [id])
-  serialNumber String
-  status       SerialStatus @default(IN_STOCK)
-  locationId   String?
-  createdAt    DateTime     @default(now())
+  id            String         @id @default(cuid())
+  tenantId      String
+  tenant        Tenant         @relation(fields: [tenantId], references: [id])
+  variantId     String
+  variant       Variant        @relation(fields: [variantId], references: [id])
+  serialNumber  String
+  status        SerialStatus   @default(IN_STOCK)
+  locationId    String?
+  createdAt     DateTime       @default(now())
+  serviceOrders ServiceOrder[]
 
   @@unique([tenantId, serialNumber])
 }
 
 model Transfer {
-  id             String         @id @default(cuid())
-  tenantId       String
-  tenant         Tenant         @relation(fields: [tenantId], references: [id])
-  fromLocationId String
-  fromLocation   Location       @relation("TransferFrom", fields: [fromLocationId], references: [id])
-  toLocationId   String
-  toLocation     Location       @relation("TransferTo", fields: [toLocationId], references: [id])
-  status         TransferStatus @default(DISPATCHED)
-  reference      String?
-  dispatchedById String
-  dispatchedBy   User           @relation("DispatchedBy", fields: [dispatchedById], references: [id])
-  dispatchedAt   DateTime       @default(now())
-  receivedById   String?
-  receivedBy     User?          @relation("ReceivedBy", fields: [receivedById], references: [id])
-  receivedAt     DateTime?
-  lines          TransferLine[]
+  id                    String         @id @default(cuid())
+  tenantId              String
+  tenant                Tenant         @relation(fields: [tenantId], references: [id])
+  fromLocationId        String
+  fromLocation          Location       @relation("TransferFrom", fields: [fromLocationId], references: [id])
+  toLocationId          String
+  toLocation            Location       @relation("TransferTo", fields: [toLocationId], references: [id])
+  status                TransferStatus @default(DISPATCHED)
+  reference             String?
+  dispatchedById        String
+  dispatchedBy          User           @relation("DispatchedBy", fields: [dispatchedById], references: [id])
+  dispatchedAt          DateTime       @default(now())
+  receivedById          String?
+  receivedBy            User?          @relation("ReceivedBy", fields: [receivedById], references: [id])
+  receivedAt            DateTime?
+  lines                 TransferLine[]
+  serviceOrdersOutbound ServiceOrder[] @relation("ServiceOrderOutbound")
+  serviceOrdersReturn   ServiceOrder[] @relation("ServiceOrderReturn")
 
   @@index([tenantId, status])
 }
@@ -249,19 +274,26 @@ model CountLine {
 // Batch / lot of a variant, used for expiry tracking and FEFO.
 // No location here: a batch can move, so stock by location comes from StockMovement.
 model Batch {
-  id          String          @id @default(cuid())
-  companyId   String
-  company     Tenant          @relation(fields: [companyId], references: [id])
-  variantId   String
-  variant     Variant         @relation(fields: [variantId], references: [id])
-  batchNumber String
-  expiresAt   DateTime?
-  receivedAt  DateTime        @default(now())
-  createdAt   DateTime        @default(now())
-  movements   StockMovement[]
+  id                 String          @id @default(cuid())
+  tenantId           String
+  tenant             Tenant          @relation(fields: [tenantId], references: [id])
+  variantId          String
+  // Composite FK: the batch's variant must belong to the same company.
+  variant            Variant         @relation(fields: [tenantId, variantId], references: [tenantId, id])
+  batchNumber        String
+  expiresAt          DateTime?
+  receivedAt         DateTime        @default(now())
+  // ISO 3166-1 alpha-2 origin of this lot, recorded at receipt.
+  countryOfOrigin    String?
+  createdAt          DateTime        @default(now())
+  movements          StockMovement[]
+  movementsOfVariant StockMovement[] @relation("MovementBatchVariant")
 
-  @@unique([companyId, variantId, batchNumber])
-  @@index([companyId, variantId, expiresAt])
+  @@unique([tenantId, variantId, batchNumber])
+  // Targets for composite foreign keys from StockMovement.
+  @@unique([tenantId, id])
+  @@unique([id, variantId])
+  @@index([tenantId, variantId, expiresAt])
 }
 
 // Stock ledger (bridge placeholder). Immutable: INSERT only, never UPDATE/DELETE.
@@ -271,14 +303,18 @@ model StockMovement {
   tenantId       String
   tenant         Tenant       @relation(fields: [tenantId], references: [id])
   variantId      String
-  variant        Variant      @relation(fields: [variantId], references: [id])
+  // Composite FK: the variant must belong to the same company as the movement.
+  variant        Variant      @relation(fields: [tenantId, variantId], references: [tenantId, id])
   locationId     String
   location       Location     @relation(fields: [locationId], references: [id])
   type           MovementType
   qty            Int
   reference      String?
   batchId        String?
-  batch          Batch?       @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  // Composite FK: the movement's batch must belong to the same company.
+  batch          Batch?       @relation(fields: [tenantId, batchId], references: [tenantId, id], onDelete: Restrict)
+  // Composite FK: the movement's variant must be the batch's variant.
+  batchOfVariant Batch?       @relation("MovementBatchVariant", fields: [batchId, variantId], references: [id, variantId], onDelete: Restrict)
   idempotencyKey String?
   actorId        String
   actor          User         @relation(fields: [actorId], references: [id])
@@ -289,4 +325,47 @@ model StockMovement {
   @@unique([tenantId, idempotencyKey])
   @@index([tenantId, variantId, locationId])
   @@index([batchId])
+}
+
+// One device sent to a service centre. Stock moves through the transfers; this tracks the repair itself.
+model ServiceOrder {
+  id                 String              @id @default(cuid())
+  tenantId           String
+  tenant             Tenant              @relation(fields: [tenantId], references: [id])
+  serialId           String
+  serial             Serial              @relation(fields: [serialId], references: [id])
+  originLocationId   String
+  originLocation     Location            @relation("ServiceOrderOrigin", fields: [originLocationId], references: [id])
+  serviceCentreId    String
+  serviceCentre      Location            @relation("ServiceOrderCentre", fields: [serviceCentreId], references: [id])
+  status             ServiceOrderStatus  @default(SENT)
+  issue              String?
+  outboundTransferId String
+  outboundTransfer   Transfer            @relation("ServiceOrderOutbound", fields: [outboundTransferId], references: [id])
+  returnTransferId   String?
+  returnTransfer     Transfer?           @relation("ServiceOrderReturn", fields: [returnTransferId], references: [id])
+  createdById        String
+  createdBy          User                @relation("ServiceOrderCreatedBy", fields: [createdById], references: [id])
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+  closedAt           DateTime?
+  events             ServiceOrderEvent[]
+
+  @@index([tenantId, status])
+  @@index([serialId])
+}
+
+// Status history of a service order (who changed what, and when).
+model ServiceOrderEvent {
+  id             String              @id @default(cuid())
+  serviceOrderId String
+  serviceOrder   ServiceOrder        @relation(fields: [serviceOrderId], references: [id], onDelete: Cascade)
+  fromStatus     ServiceOrderStatus?
+  toStatus       ServiceOrderStatus
+  note           String?
+  actorId        String
+  actor          User                @relation(fields: [actorId], references: [id])
+  createdAt      DateTime            @default(now())
+
+  @@index([serviceOrderId])
 }

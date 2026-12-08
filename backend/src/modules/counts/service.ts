@@ -5,6 +5,7 @@ import { prisma } from '../../config/prisma.js';
 import { type AuthUser, canAccessLocation } from '../../middleware/auth.js';
 import { conflict, forbidden, notFound, unprocessable } from '../../utils/errors.js';
 import { onHand, recordMovement } from '../stock-ledger-bridge/index.js';
+import { movementKey, type IdempotencyOptions } from '../../utils/idempotency.js';
 import { computeVariance, initialVarianceStatus } from './variance.js';
 
 async function getOpenCount(tenantId: string, countId: string) {
@@ -85,6 +86,7 @@ export function decideVariance(
   countId: string,
   lineId: string,
   decision: 'APPROVED' | 'REJECTED',
+  opts?: IdempotencyOptions,
 ) {
   return prisma.$transaction(async (tx) => {
     const count = await tx.stockCount.findFirst({ where: { id: countId, tenantId: user.tenantId } });
@@ -104,6 +106,7 @@ export function decideVariance(
         qty: line.variance,
         reference: count.id,
         actorId: user.id,
+        idempotencyKey: movementKey(opts, 'ADJUSTMENT', 0),
       });
     }
 

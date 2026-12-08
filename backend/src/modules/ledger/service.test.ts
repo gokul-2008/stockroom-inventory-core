@@ -14,7 +14,7 @@ import { validateMovementInput } from './validation.js';
 function createMockTx(overrides?: {
   variantExists?: boolean;
   locationExists?: boolean;
-  batchRecord?: { id: string; companyId: string; variantId: string } | null;
+  batchRecord?: { id: string; tenantId: string; variantId: string } | null;
   onHandQty?: number;
 }) {
   const queryCalls: string[] = [];
@@ -37,15 +37,15 @@ function createMockTx(overrides?: {
     },
     batch: {
       findFirst: vi.fn(
-        async (args: { where: { id: string; companyId: string; variantId: string } }) => {
+        async (args: { where: { id: string; tenantId: string; variantId: string } }) => {
           const rec =
             overrides?.batchRecord === undefined
-              ? { id: 'batch-1', companyId: 'tenant-1', variantId: 'var-1' }
+              ? { id: 'batch-1', tenantId: 'tenant-1', variantId: 'var-1' }
               : overrides.batchRecord;
           if (
             !rec ||
             rec.id !== args.where.id ||
-            rec.companyId !== args.where.companyId ||
+            rec.tenantId !== args.where.tenantId ||
             rec.variantId !== args.where.variantId
           ) {
             return null;
@@ -177,9 +177,9 @@ describe('ledger locking & recording (unit)', () => {
 });
 
 describe('ledger batch and idempotencyKey support (unit)', () => {
-  it('validates Batch ownership using companyId and variantId and passes batchId to stockMovement.create', async () => {
+  it('validates Batch ownership using tenantId and variantId and passes batchId to stockMovement.create', async () => {
     const { tx, createCalls } = createMockTx({
-      batchRecord: { id: 'batch-1', companyId: 'tenant-1', variantId: 'var-1' },
+      batchRecord: { id: 'batch-1', tenantId: 'tenant-1', variantId: 'var-1' },
     });
 
     await recordMovement(tx, {
@@ -195,9 +195,9 @@ describe('ledger batch and idempotencyKey support (unit)', () => {
     });
   });
 
-  it('rejects Batch belonging to a different tenant (companyId mismatch)', async () => {
+  it('rejects Batch belonging to a different tenant (tenantId mismatch)', async () => {
     const { tx, createCalls } = createMockTx({
-      batchRecord: { id: 'batch-1', companyId: 'tenant-other', variantId: 'var-1' },
+      batchRecord: { id: 'batch-1', tenantId: 'tenant-other', variantId: 'var-1' },
     });
 
     await expect(
@@ -212,7 +212,7 @@ describe('ledger batch and idempotencyKey support (unit)', () => {
 
   it('rejects Batch belonging to a different variant', async () => {
     const { tx, createCalls } = createMockTx({
-      batchRecord: { id: 'batch-1', companyId: 'tenant-1', variantId: 'var-other' },
+      batchRecord: { id: 'batch-1', tenantId: 'tenant-1', variantId: 'var-other' },
     });
 
     await expect(
@@ -258,12 +258,14 @@ describe('ledger location access control (unit)', () => {
   const restrictedUser: AuthUser = {
     id: 'u-1',
     tenantId: 'tenant-1',
+    isPlatformAdmin: false,
     roles: [{ role: 'STORE_STAFF', locationId: 'loc-1' }],
   };
 
   const adminUser: AuthUser = {
     id: 'u-2',
     tenantId: 'tenant-1',
+    isPlatformAdmin: false,
     roles: [{ role: 'ADMIN', locationId: null }],
   };
 

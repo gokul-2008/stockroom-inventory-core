@@ -1,5 +1,6 @@
 // Roberto C Kakui
 import express from 'express';
+import { adminRouter } from './modules/admin/routes.js';
 import { authRouter } from './modules/auth/routes.js';
 import { authenticate } from './middleware/auth.js';
 import { countsRouter } from './modules/counts/routes.js';
@@ -21,6 +22,7 @@ export function createApp() {
   // Login is public, so it is mounted before the authentication middleware.
   app.use('/api/auth', authRouter);
   app.use('/api', authenticate);
+  app.use('/api/admin', adminRouter);
   app.use('/api/organisation', organisationRouter);
   app.use('/api/items', itemsRouter);
   app.use('/api/ledger', ledgerRouter);

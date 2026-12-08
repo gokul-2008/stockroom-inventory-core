@@ -33,7 +33,7 @@ async function assertTenantEntities(
     tx.location.findFirst({ where: { id: locationId, tenantId }, select: { id: true } }),
     batchId
       ? tx.batch.findFirst({
-          where: { id: batchId, companyId: tenantId, variantId },
+          where: { id: batchId, tenantId, variantId },
           select: { id: true },
         })
       : Promise.resolve({ id: 'unused' }),
