@@ -41,6 +41,11 @@ import type {
 } from '../types/inventory';
 import { apiClient, IS_MOCK_ADAPTER_ACTIVE } from './apiClient';
 import { socketService } from './socketService';
+import { organisationService } from './organisation.service';
+import { productsService } from './products.service';
+import { transfersService } from './transfers.service';
+import { countsService } from './counts.service';
+import { serviceReturnsService } from './serviceReturns.service';
 
 const STORE_KEY = 'stockroom_dev_store_v2';
 
@@ -198,9 +203,7 @@ export const inventoryService = {
 
   async getLocations(companyId: string): Promise<Location[]> {
     if (!IS_MOCK_ADAPTER_ACTIVE) {
-      const res = await apiClient.get<Location[] | { locations: Location[] }>('/organisation/locations', { params: { companyId } });
-      const data = res.data;
-      return Array.isArray(data) ? data : (data as { locations: Location[] }).locations || [];
+      return organisationService.getLocations();
     }
     return devState.locations.filter((l) => l.companyId === companyId);
   },
@@ -209,8 +212,14 @@ export const inventoryService = {
     payload: Omit<Location, 'id' | 'isActive'>,
   ): Promise<Location> {
     if (!IS_MOCK_ADAPTER_ACTIVE) {
-      const res = await apiClient.post<Location>('/organisation/locations', payload);
-      return res.data;
+      return organisationService.createLocation({
+        type: payload.type === 'RETAIL_STORE' ? 'STORE' : (payload.type as any),
+        name: payload.name,
+        code: payload.code,
+        parentId: (payload as any).parentId,
+        city: payload.city,
+        capacityUnits: payload.capacityUnits,
+      });
     }
     if (devState.locations.some((l) => l.code.toLowerCase() === payload.code.trim().toLowerCase())) {
       throw new Error(`Location code "${payload.code}" already exists.`);
@@ -243,9 +252,7 @@ export const inventoryService = {
 
   async getEmployees(companyId: string): Promise<Employee[]> {
     if (!IS_MOCK_ADAPTER_ACTIVE) {
-      const res = await apiClient.get<Employee[] | { users: Employee[] }>('/organisation/users', { params: { companyId } });
-      const data = res.data;
-      return Array.isArray(data) ? data : (data as { users: Employee[] }).users || [];
+      return organisationService.getUsers();
     }
     return devState.employees.filter((e) => e.companyId === companyId);
   },
@@ -285,9 +292,7 @@ export const inventoryService = {
 
   async getProducts(companyId: string): Promise<Product[]> {
     if (!IS_MOCK_ADAPTER_ACTIVE) {
-      const res = await apiClient.get<Product[] | { products: Product[] }>('/items/products', { params: { companyId } });
-      const data = res.data;
-      return Array.isArray(data) ? data : (data as { products: Product[] }).products || [];
+      return productsService.getProducts();
     }
     return devState.products.filter((p) => p.companyId === companyId);
   },
@@ -302,16 +307,21 @@ export const inventoryService = {
     imageUrl?: string;
     initialVariant: Omit<ProductVariant, 'id' | 'productId'>;
   }): Promise<Product> {
-    if (!IS_MOCK_ADAPTER_ACTIVE) {
-      const res = await apiClient.post<Product>('/items/products', input);
-      return res.data;
-    }
     const normalizedSku = input.initialVariant.sku.trim().toUpperCase();
-    const duplicateSku = devState.products.some((p) =>
-      p.variants.some((v) => v.sku.toUpperCase() === normalizedSku),
-    );
-    if (duplicateSku) {
-      throw new Error(`Duplicate SKU rejected: "${normalizedSku}" is already assigned in the Product Registry.`);
+    if (!IS_MOCK_ADAPTER_ACTIVE) {
+      return productsService.createProduct({
+        name: input.name,
+        uom: 'UNIT',
+        countryOfOrigin: 'US',
+        variants: [
+          {
+            sku: normalizedSku,
+            barcode: input.initialVariant.barcode || normalizedSku,
+            size: (input.initialVariant as any).size,
+            colour: (input.initialVariant as any).color || (input.initialVariant as any).colour,
+          },
+        ],
+      }) as any;
     }
 
     const productId = `prod-${Date.now()}`;
