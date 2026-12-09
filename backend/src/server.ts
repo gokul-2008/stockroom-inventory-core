@@ -1,0 +1,42 @@
+// Roberto C Kakui
+import express from 'express';
+import { adminRouter } from './modules/admin/routes.js';
+import { authRouter } from './modules/auth/routes.js';
+import { authenticate } from './middleware/auth.js';
+import { countsRouter } from './modules/counts/routes.js';
+import { itemsRouter } from './modules/items/routes.js';
+import { ledgerRouter } from './modules/ledger/routes.js';
+import { organisationRouter } from './modules/organisation/routes.js';
+import { serviceReturnsRouter } from './modules/service-returns/routes.js';
+import { transfersRouter } from './modules/transfers/routes.js';
+import { errorHandler } from './utils/errors.js';
+
+export function createApp() {
+  const app = express();
+  app.use(express.json({ limit: '1mb' }));
+
+  app.get('/health', (_req, res) => {
+    res.json({ ok: true });
+  });
+
+  // Login is public, so it is mounted before the authentication middleware.
+  app.use('/api/auth', authRouter);
+  app.use('/api', authenticate);
+  app.use('/api/admin', adminRouter);
+  app.use('/api/organisation', organisationRouter);
+  app.use('/api/items', itemsRouter);
+  app.use('/api/ledger', ledgerRouter);
+  app.use('/api/transfers', transfersRouter);
+  app.use('/api/counts', countsRouter);
+  app.use('/api/service-returns', serviceReturnsRouter);
+
+  app.use(errorHandler);
+  return app;
+}
+
+if (process.env.NODE_ENV !== 'test') {
+  const port = Number(process.env.PORT ?? 4000);
+  createApp().listen(port, () => {
+    console.log(`StockRoom backend running on http://localhost:${port}`);
+  });
+}
