@@ -1,5 +1,5 @@
 import { api } from './api';
-import type { Location, UserProfile } from '../types/inventory';
+import type { Location, Employee } from '../types/inventory';
 
 export interface CreateLocationPayload {
   type: 'WAREHOUSE' | 'STORE' | 'BIN' | 'SERVICE_CENTRE';
@@ -29,13 +29,13 @@ export const organisationService = {
     return res.data;
   },
 
-  async getUsers(): Promise<UserProfile[]> {
-    const res = await api.get<{ users: UserProfile[] } | UserProfile[]>('/organisation/users');
+  async getUsers(): Promise<Employee[]> {
+    const res = await api.get<{ users: Employee[] } | Employee[]>('/organisation/users');
     return Array.isArray(res.data) ? res.data : res.data.users || [];
   },
 
-  async createUser(payload: CreateUserPayload): Promise<UserProfile> {
-    const res = await api.post<UserProfile>('/organisation/users', payload);
+  async createUser(payload: CreateUserPayload): Promise<Employee> {
+    const res = await api.post<Employee>('/organisation/users', payload);
     return res.data;
   },
 

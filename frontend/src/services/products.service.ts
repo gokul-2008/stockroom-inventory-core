@@ -1,5 +1,14 @@
 import { api } from './api';
-import type { Product, ProductVariant, SerializedDevice, StockBatch } from '../types/inventory';
+import type { Product, ProductVariant, SerializedDevice } from '../types/inventory';
+
+export interface StockBatch {
+  id: string;
+  variantId: string;
+  batchNumber: string;
+  expiryDate?: string;
+  initialQty: number;
+  availableQty: number;
+}
 
 export interface CreateProductPayload {
   name: string;
