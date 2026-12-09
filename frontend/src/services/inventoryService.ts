@@ -198,8 +198,9 @@ export const inventoryService = {
 
   async getLocations(companyId: string): Promise<Location[]> {
     if (!IS_MOCK_ADAPTER_ACTIVE) {
-      const res = await apiClient.get<Location[]>('/organisations/locations', { params: { companyId } });
-      return res.data;
+      const res = await apiClient.get<Location[] | { locations: Location[] }>('/organisation/locations', { params: { companyId } });
+      const data = res.data;
+      return Array.isArray(data) ? data : (data as { locations: Location[] }).locations || [];
     }
     return devState.locations.filter((l) => l.companyId === companyId);
   },
@@ -208,7 +209,7 @@ export const inventoryService = {
     payload: Omit<Location, 'id' | 'isActive'>,
   ): Promise<Location> {
     if (!IS_MOCK_ADAPTER_ACTIVE) {
-      const res = await apiClient.post<Location>('/organisations/locations', payload);
+      const res = await apiClient.post<Location>('/organisation/locations', payload);
       return res.data;
     }
     if (devState.locations.some((l) => l.code.toLowerCase() === payload.code.trim().toLowerCase())) {
@@ -242,8 +243,9 @@ export const inventoryService = {
 
   async getEmployees(companyId: string): Promise<Employee[]> {
     if (!IS_MOCK_ADAPTER_ACTIVE) {
-      const res = await apiClient.get<Employee[]>('/organisations/employees', { params: { companyId } });
-      return res.data;
+      const res = await apiClient.get<Employee[] | { users: Employee[] }>('/organisation/users', { params: { companyId } });
+      const data = res.data;
+      return Array.isArray(data) ? data : (data as { users: Employee[] }).users || [];
     }
     return devState.employees.filter((e) => e.companyId === companyId);
   },
@@ -301,7 +303,7 @@ export const inventoryService = {
     initialVariant: Omit<ProductVariant, 'id' | 'productId'>;
   }): Promise<Product> {
     if (!IS_MOCK_ADAPTER_ACTIVE) {
-      const res = await apiClient.post<Product>('/products', input);
+      const res = await apiClient.post<Product>('/items/products', input);
       return res.data;
     }
     const normalizedSku = input.initialVariant.sku.trim().toUpperCase();
