@@ -283,8 +283,9 @@ export const inventoryService = {
 
   async getProducts(companyId: string): Promise<Product[]> {
     if (!IS_MOCK_ADAPTER_ACTIVE) {
-      const res = await apiClient.get<Product[]>('/items/products', { params: { companyId } });
-      return res.data;
+      const res = await apiClient.get<Product[] | { products: Product[] }>('/items/products', { params: { companyId } });
+      const data = res.data;
+      return Array.isArray(data) ? data : (data as { products: Product[] }).products || [];
     }
     return devState.products.filter((p) => p.companyId === companyId);
   },
