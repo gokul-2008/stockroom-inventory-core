@@ -2,7 +2,7 @@
 
 **Author:** Gokul  
 **Branch:** `feature/ledger-receiving`  
-**Status:** DRAFT PROPOSAL — Pending Roberto's schema/API approval before creating migrations or implementing routes.
+**Status:** UPDATED WITH ROBERTO'S CONFIRMED DECISIONS — Ready for final schema migration sign-off (see `docs/receiving/receiving-prisma-schema-diff.md`).
 
 ---
 
@@ -21,162 +21,57 @@ This contract follows the existing conventions in `backend/`:
 
 ---
 
-## 2. Proposed Prisma Data Models
+## 2. Confirmed Data Model Design (Proposal Summary)
 
 > [!IMPORTANT]
-> These models are **proposed** and have not yet been added to `backend/prisma/schema.prisma`.
+> Exact Prisma diffs and migration SQL are detailed in [docs/receiving/receiving-prisma-schema-diff.md](receiving-prisma-schema-diff.md). `schema.prisma` is not modified yet.
 
-### 2.1 Proposed Enums
+### 2.1 Enums & `Variant.requiresSerial`
+- `PurchaseOrderStatus`: `OPEN | PARTIALLY_RECEIVED | RECEIVED | CANCELLED` *(PO cancellation endpoint is Phase Two)*.
+- `GoodsReceiptStatus`: `DRAFT | SUBMITTED | APPROVED | REJECTED`.
+- `Variant.requiresSerial`: `Boolean @default(false)` (added to `Variant`, not `Product`).
+  - If `variant.requiresSerial === true` and `qtyAccepted > 0`, `serialNumbers.length === qtyAccepted` is required (`422 UNPROCESSABLE_ENTITY` otherwise).
+  - If `variant.requiresSerial === false`, `serialNumbers` must be empty (`422 UNPROCESSABLE_ENTITY` if provided).
 
-```prisma
-enum PurchaseOrderStatus {
-  OPEN
-  PARTIALLY_RECEIVED
-  RECEIVED
-  CANCELLED
-}
+### 2.2 Models & Composite Foreign Keys
+- **`PurchaseOrder`:** `id`, `tenantId`, `locationId`, `poNumber`, `supplierName`, `reference?`, `status`, `createdById`, `createdAt`, `updatedAt`.
+  - Composite FK `(tenantId, locationId)` → `Location(tenantId, id)`.
+  - Unique: `@@unique([tenantId, poNumber])`, `@@unique([tenantId, id])`, `@@unique([id, locationId])`.
+- **`PurchaseOrderLine`:** `id`, `purchaseOrderId`, `tenantId`, `variantId`, `qtyOrdered` (`CHECK > 0`), `notes?`.
+  - Composite FK `(tenantId, variantId)` → `Variant(tenantId, id)`.
+  - Unique: `@@unique([purchaseOrderId, variantId])`, `@@unique([purchaseOrderId, id])`, `@@unique([id, variantId])`.
+  - **Derived Received Quantity:** No mutable `qtyReceived` column exists. Received quantity is always `SUM(GoodsReceiptLine.qtyAccepted)` across `GoodsReceipt` records with `status = 'APPROVED'`.
+- **`GoodsReceipt`:** `id`, `tenantId`, `purchaseOrderId`, `locationId`, `status` (`@default(DRAFT)`), `idempotencyKey?` (`@@unique([tenantId, idempotencyKey])`), `receivedById`, `receivedAt`, `submittedAt?`, `approvedById?`, `approvedAt?`, `rejectedById?`, `rejectedAt?`, `rejectionReason?`.
+  - Composite FKs: `(tenantId, purchaseOrderId)` → `PurchaseOrder(tenantId, id)`, `(purchaseOrderId, locationId)` → `PurchaseOrder(id, locationId)`, `(tenantId, locationId)` → `Location(tenantId, id)`.
+  - `CHECK ("approvedById" IS NULL OR "approvedById" <> "receivedById")`.
+- **`GoodsReceiptLine`:** `id`, `receiptId`, `purchaseOrderId`, `purchaseOrderLineId`, `tenantId`, `variantId`, `batchId?`, `qtyAccepted` (`CHECK >= 0`), `qtyRejected` (`CHECK >= 0`), `serialNumbers String[]`.
+  - Composite FKs: `(purchaseOrderId, purchaseOrderLineId)` → `PurchaseOrderLine(purchaseOrderId, id)`, `(purchaseOrderLineId, variantId)` → `PurchaseOrderLine(id, variantId)`, `(tenantId, variantId)` → `Variant(tenantId, id)`, `(tenantId, batchId)` → `Batch(tenantId, id)`, `(batchId, variantId)` → `Batch(id, variantId)`.
+  - `CHECK ("qtyAccepted" + "qtyRejected" > 0)`.
 
-enum GoodsReceiptStatus {
-  DRAFT
-  SUBMITTED
-  APPROVED
-  REJECTED
-}
-```
-
-### 2.2 `PurchaseOrder`
-
-Represents an expected inbound delivery to a specific `Location` within a `Tenant`.
-
-| Field | Type | Constraints / Relations |
-|---|---|---|
-| `id` | `String` | `@id @default(cuid())` |
-| `tenantId` | `String` | FK → `Tenant(id)` |
-| `locationId` | `String` | FK → `Location(id)` |
-| `poNumber` | `String` | Unique per tenant: `@@unique([tenantId, poNumber])` |
-| `supplierName` | `String` | Required |
-| `reference` | `String?` | Optional external supplier/invoice reference |
-| `status` | `PurchaseOrderStatus` | `@default(OPEN)` |
-| `createdById` | `String` | FK → `User(id)` |
-| `createdAt` | `DateTime` | `@default(now())` |
-| `updatedAt` | `DateTime` | `@updatedAt` |
-
-**Indexes & Unique Constraints:**
-- `@@unique([tenantId, poNumber])`
-- `@@unique([tenantId, id])` *(target for composite FK from `GoodsReceipt`)*
-- `@@index([tenantId, status])`
-- `@@index([tenantId, locationId])`
-
-### 2.3 `PurchaseOrderLine`
-
-| Field | Type | Constraints / Relations |
-|---|---|---|
-| `id` | `String` | `@id @default(cuid())` |
-| `purchaseOrderId` | `String` | FK → `PurchaseOrder(id)` (`onDelete: Cascade`) |
-| `tenantId` | `String` | FK → `Tenant(id)` *(enables composite FK to `Variant`)* |
-| `variantId` | `String` | Composite FK `(tenantId, variantId)` → `Variant(tenantId, id)` |
-| `qtyOrdered` | `Int` | Positive integer (`CHECK ("qtyOrdered" > 0)`) |
-| `notes` | `String?` | Optional |
-
-**Indexes & Unique Constraints:**
-- `@@unique([purchaseOrderId, variantId])`
-- `@@unique([purchaseOrderId, id])` *(target for composite FK from `GoodsReceiptLine`)*
-
-> [!NOTE]
-> **Derived Received Quantity:** `PurchaseOrderLine` intentionally has **no** mutable `qtyReceived` column. The received quantity for a line is always calculated dynamically as `SUM(GoodsReceiptLine.qtyAccepted)` across `GoodsReceipt` records with `status = 'APPROVED'`.
-
-### 2.4 `GoodsReceipt`
-
-| Field | Type | Constraints / Relations |
-|---|---|---|
-| `id` | `String` | `@id @default(cuid())` |
-| `tenantId` | `String` | FK → `Tenant(id)` |
-| `purchaseOrderId` | `String` | Composite FK `(tenantId, purchaseOrderId)` → `PurchaseOrder(tenantId, id)` |
-| `locationId` | `String` | FK → `Location(id)` *(must match `PurchaseOrder.locationId`)* |
-| `status` | `GoodsReceiptStatus` | `@default(DRAFT)` |
-| `idempotencyKey` | `String?` | `@@unique([tenantId, idempotencyKey])` |
-| `receivedById` | `String` | FK → `User(id)` |
-| `receivedAt` | `DateTime` | `@default(now())` |
-| `submittedAt` | `DateTime?` | Set when transitioned `DRAFT → SUBMITTED` |
-| `approvedById` | `String?` | FK → `User(id)` |
-| `approvedAt` | `DateTime?` | Set on `APPROVED` |
-| `rejectedById` | `String?` | FK → `User(id)` |
-| `rejectedAt` | `DateTime?` | Set on `REJECTED` |
-| `rejectionReason` | `String?` | Optional reason when rejected |
-
-**PostgreSQL `CHECK` Constraints (in migration SQL):**
-```sql
-ALTER TABLE "GoodsReceipt"
-  ADD CONSTRAINT "GoodsReceipt_approver_differs_from_receiver"
-  CHECK ("approvedById" IS NULL OR "approvedById" <> "receivedById");
-```
-
-**Indexes & Unique Constraints:**
-- `@@unique([tenantId, idempotencyKey])`
-- `@@index([tenantId, purchaseOrderId])`
-- `@@index([tenantId, status])`
-
-### 2.5 `GoodsReceiptLine`
-
-| Field | Type | Constraints / Relations |
-|---|---|---|
-| `id` | `String` | `@id @default(cuid())` |
-| `receiptId` | `String` | FK → `GoodsReceipt(id)` (`onDelete: Cascade`) |
-| `purchaseOrderId` | `String` | Matches parent `GoodsReceipt.purchaseOrderId` |
-| `purchaseOrderLineId` | `String` | Composite FK `(purchaseOrderId, purchaseOrderLineId)` → `PurchaseOrderLine(purchaseOrderId, id)` |
-| `tenantId` | `String` | Matches parent `GoodsReceipt.tenantId` |
-| `variantId` | `String` | Composite FK `(tenantId, variantId)` → `Variant(tenantId, id)` |
-| `batchId` | `String?` | Composite FK `(tenantId, batchId)` → `Batch(tenantId, id)` and `(batchId, variantId)` → `Batch(id, variantId)` |
-| `qtyAccepted` | `Int` | Non-negative integer (`CHECK ("qtyAccepted" >= 0)`) |
-| `qtyRejected` | `Int` | `@default(0)` Non-negative integer (`CHECK ("qtyRejected" >= 0)`) |
-| `serialNumbers` | `String[]` | `@default([])` |
-
-**PostgreSQL `CHECK` Constraint:**
-- `CHECK ("qtyAccepted" + "qtyRejected" > 0)` (every line must record at least 1 accepted or rejected unit).
-
-### 2.6 Relationship with Existing `Serial` Model
-
-The existing `Serial` model in `backend/prisma/schema.prisma` has:
-- `id`, `tenantId`, `variantId`, `serialNumber` (`@@unique([tenantId, serialNumber])`), `status` (`SerialStatus`, default `IN_STOCK`), `locationId String?`, `createdAt`.
-
-**How Receiving interacts with `Serial`:**
-- When a `GoodsReceipt` is **drafted or submitted**, `serialNumbers` are stored on `GoodsReceiptLine.serialNumbers` and validated for uniqueness within the receipt and non-existence in `Serial` for that `tenantId`. **No `Serial` rows are created yet.**
-- Only when the receipt is **approved** (inside the same `prisma.$transaction` as `APPROVED` status update and `recordMovement`), `Serial` rows are created with:
-  ```ts
-  {
-    tenantId,
-    variantId: line.variantId,
-    serialNumber,
-    status: 'IN_STOCK',
-    locationId: receipt.locationId,
-  }
-  ```
-- If any `serialNumber` already exists in `Serial` for `tenantId` (unique violation `P2002`), the entire approval transaction rolls back—no `GoodsReceipt` approval and no `StockMovement` rows are persisted.
+### 2.3 Relationship with Existing `Serial` Model
+- During `DRAFT` and `SUBMITTED`, `serialNumbers` are stored on `GoodsReceiptLine.serialNumbers` and checked for uniqueness and non-existence in `Serial` for `tenantId`. **No `Serial` rows are created yet.**
+- On `APPROVED`, inside the same `prisma.$transaction` as `recordMovement`, `Serial` rows are created with `{ tenantId, variantId: line.variantId, serialNumber, status: 'IN_STOCK', locationId: receipt.locationId }`.
+- If any `serialNumber` violates `@@unique([tenantId, serialNumber])` (`P2002`), the entire approval transaction rolls back.
 
 ---
 
-## 3. Required Business Rules & Concurrency Guarantees
+## 3. Business Rules & Edge Cases
 
-1. **Second-User Approval:** `approvedById !== receivedById` is enforced in both the service layer (`403 FORBIDDEN` or `409 CONFLICT`) and PostgreSQL `CHECK` constraint.
-2. **Atomic Approval Transaction:** Inside one `prisma.$transaction`:
-   - Lock `PurchaseOrder` row (`SELECT id FROM "PurchaseOrder" WHERE id = $1 FOR UPDATE`) and `GoodsReceipt` row (`SELECT id FROM "GoodsReceipt" WHERE id = $1 FOR UPDATE`).
-   - Lock all affected `Variant` rows in deterministic sorted order.
-   - Re-verify `receipt.status === 'SUBMITTED'` (`409 CONFLICT` otherwise).
-   - Re-verify cumulative `approvedAccepted + line.qtyAccepted <= poLine.qtyOrdered` (`422 UNPROCESSABLE_ENTITY` otherwise).
-   - Update `GoodsReceipt` → `APPROVED` (`approvedById`, `approvedAt`).
-   - Create `Serial` rows (if `serialNumbers.length > 0`).
-   - Call `recordMovement(tx, { tenantId, variantId, locationId, type: 'RECEIPT', qty: line.qtyAccepted, batchId, reference: receipt.id, idempotencyKey: movementKey(opts, 'receiving', index), actorId: user.id })` via `stock-ledger-bridge/index.ts` for every line with `qtyAccepted > 0`.
-   - Recompute and update `PurchaseOrder.status` (`PARTIALLY_RECEIVED` or `RECEIVED`).
-   - Any failure rolls back the entire transaction.
-3. **Partial Receiving & Over-Receipt Prevention:**
-   - Multiple `GoodsReceipt` records can reference the same `PurchaseOrder`.
-   - On submission and approval, `alreadyApprovedQty` (sum of `qtyAccepted` on `APPROVED` receipts for that `purchaseOrderLineId`) + `line.qtyAccepted` must be `<= poLine.qtyOrdered`. Excess throws `422 UNPROCESSABLE_ENTITY`.
-4. **Idempotency:**
-   - `POST /api/receiving/receipts` and `POST /api/receiving/receipts/:id/approve` accept `Idempotency-Key`. Repeated keys return `409 DUPLICATE_REQUEST` / `409 DUPLICATE_RECORD`.
+1. **Second-User Approval (`403 FORBIDDEN`):** `approvedById !== receivedById` is enforced in the service (returning `403 FORBIDDEN`) and by PostgreSQL `CHECK` constraint.
+2. **Atomic Approval Transaction:** Locks `PurchaseOrder`, `GoodsReceipt`, and `Variant` rows (sorted order) via `FOR UPDATE`, verifies `status === 'SUBMITTED'` and cumulative non-over-receipt, sets `APPROVED`, creates `Serial` rows, calls `recordMovement(tx, { ..., type: 'RECEIPT', qty: line.qtyAccepted, batchId: line.batchId, reference: receipt.id, idempotencyKey: movementKey(opts, 'receiving', index), actorId: user.id })` via `stock-ledger-bridge`, and updates `PurchaseOrder.status`.
+3. **Partial Receiving & Cumulative Over-Receipt:** `alreadyApprovedQty + line.qtyAccepted <= poLine.qtyOrdered` is checked on creation, submission, and approval (`422 UNPROCESSABLE_ENTITY`).
+4. **All-Rejected Receipt Scenario (`qtyAccepted = 0`, `qtyRejected > 0` on all lines):**
+   - A receipt where all lines have `qtyAccepted = 0` and `qtyRejected > 0` **can be approved** (`status: 'APPROVED'`, recording `approvedById` and `approvedAt`).
+   - **No `Serial` records** and **no `StockMovement` records** are created.
+   - Rejected quantities remain persisted on `GoodsReceiptLine.qtyRejected` for audit.
+   - **Resulting `PurchaseOrder.status`:** Remains `OPEN` if no prior approved receipt accepted units for the PO, or `PARTIALLY_RECEIVED` if an earlier approved receipt already accepted some units (it never becomes `RECEIVED` from rejected units alone).
+   - **Repeated approval & `Idempotency-Key` behavior:** Because `GoodsReceipt.status` transitions `SUBMITTED → APPROVED`, a repeated `POST /approve` fails the state check with **`409 CONFLICT`**. However, because no `StockMovement` row is written when `qtyAccepted === 0`, `StockMovement.idempotencyKey` does not record the key—see Section 5 for the unresolved decision on whether `GoodsReceipt` should also store `approvalIdempotencyKey`.
 
 ---
 
-## 4. Proposed API Endpoints
+## 4. Proposed API Endpoints (Phase One)
+
+*(Note: `GET /api/receiving/purchase-orders`, `GET /api/receiving/receipts`, and PO cancellation are deferred to **Phase Two**.)*
 
 ### 4.1 `POST /api/receiving/purchase-orders`
 - **Roles:** `ADMIN`, `WAREHOUSE_MANAGER`
@@ -194,12 +89,50 @@ The existing `Serial` model in `backend/prisma/schema.prisma` has:
     ]
   }
   ```
-- **Response (`201 Created`):** Returns the created `PurchaseOrder` with `lines` and `status: "OPEN"`.
-- **Errors:** `400 VALIDATION_ERROR`, `403 FORBIDDEN`, `404 NOT_FOUND` (location/variant), `409 DUPLICATE_RECORD` (`poNumber` exists).
+- **Response (`201 Created`):**
+  ```json
+  {
+    "id": "po_123",
+    "tenantId": "ten_zenmark",
+    "locationId": "loc_wh_lko",
+    "poNumber": "PO-2026-0042",
+    "supplierName": "Zenmark Central Distribution",
+    "reference": "INV-8831",
+    "status": "OPEN",
+    "createdById": "usr_mgr_1",
+    "createdAt": "2026-12-10T10:00:00.000Z",
+    "updatedAt": "2026-12-10T10:00:00.000Z",
+    "lines": [
+      { "id": "pol_1", "variantId": "var_iphone16_128", "qtyOrdered": 20, "notes": "IMEI tracked" },
+      { "id": "pol_2", "variantId": "var_usbc_cable", "qtyOrdered": 100, "notes": null }
+    ]
+  }
+  ```
+- **Errors:** `400 VALIDATION_ERROR`, `403 FORBIDDEN`, `404 NOT_FOUND`, `409 DUPLICATE_RECORD`.
 
 ### 4.2 `GET /api/receiving/purchase-orders/:id`
 - **Roles:** Any authenticated user with `canAccessLocation(req.user!, po.locationId)`
-- **Response (`200 OK`):** Returns PO details, `lines` with computed `qtyReceived` (sum of approved `GoodsReceiptLine.qtyAccepted`) and `qtyRemaining` (`qtyOrdered - qtyReceived`), and associated `receipts` summary.
+- **Response (`200 OK`):**
+  ```json
+  {
+    "id": "po_123",
+    "tenantId": "ten_zenmark",
+    "locationId": "loc_wh_lko",
+    "poNumber": "PO-2026-0042",
+    "supplierName": "Zenmark Central Distribution",
+    "reference": "INV-8831",
+    "status": "PARTIALLY_RECEIVED",
+    "createdById": "usr_mgr_1",
+    "createdAt": "2026-12-10T10:00:00.000Z",
+    "lines": [
+      { "id": "pol_1", "variantId": "var_iphone16_128", "qtyOrdered": 20, "qtyReceived": 5, "qtyRemaining": 15, "notes": "IMEI tracked" },
+      { "id": "pol_2", "variantId": "var_usbc_cable", "qtyOrdered": 100, "qtyReceived": 0, "qtyRemaining": 100, "notes": null }
+    ],
+    "receipts": [
+      { "id": "gr_101", "status": "APPROVED", "receivedById": "usr_staff_1", "approvedById": "usr_mgr_1", "receivedAt": "2026-12-10T11:00:00.000Z" }
+    ]
+  }
+  ```
 - **Errors:** `403 FORBIDDEN`, `404 NOT_FOUND`.
 
 ### 4.3 `POST /api/receiving/receipts`
@@ -221,49 +154,133 @@ The existing `Serial` model in `backend/prisma/schema.prisma` has:
     ]
   }
   ```
-- **Response (`201 Created`):** Returns `GoodsReceipt` with `status: "DRAFT"`, `receivedById: req.user.id`, `lines`. No `StockMovement` or `Serial` records are created.
-- **Errors:** `400 VALIDATION_ERROR`, `403 FORBIDDEN`, `404 NOT_FOUND` (PO/line/batch), `409 CONFLICT` (PO is `RECEIVED` or `CANCELLED`), `409 DUPLICATE_RECORD` (`idempotencyKey`), `422 UNPROCESSABLE_ENTITY` (over-receipt or serial count mismatch).
+- **Response (`201 Created`):**
+  ```json
+  {
+    "id": "gr_101",
+    "tenantId": "ten_zenmark",
+    "purchaseOrderId": "po_123",
+    "locationId": "loc_wh_lko",
+    "status": "DRAFT",
+    "receivedById": "usr_staff_1",
+    "receivedAt": "2026-12-10T11:00:00.000Z",
+    "submittedAt": null,
+    "approvedById": null,
+    "approvedAt": null,
+    "lines": [
+      {
+        "id": "grl_1",
+        "purchaseOrderLineId": "pol_1",
+        "variantId": "var_iphone16_128",
+        "batchId": "batch_dec_01",
+        "qtyAccepted": 5,
+        "qtyRejected": 0,
+        "serialNumbers": ["356938035643801", "356938035643802", "356938035643803", "356938035643804", "356938035643805"]
+      }
+    ]
+  }
+  ```
+- **Errors:** `400 VALIDATION_ERROR`, `403 FORBIDDEN`, `404 NOT_FOUND`, `409 CONFLICT` (PO `RECEIVED`/`CANCELLED`), `409 DUPLICATE_RECORD` (`idempotencyKey`), `422 UNPROCESSABLE_ENTITY` (over-receipt or `requiresSerial` mismatch).
 
 ### 4.4 `GET /api/receiving/receipts/:id`
 - **Roles:** Any authenticated user with `canAccessLocation(req.user!, receipt.locationId)`
-- **Response (`200 OK`):** Full `GoodsReceipt` with `lines`, `receivedBy`, `approvedBy`, `rejectedBy`, and `purchaseOrder` summary.
+- **Response (`200 OK`):**
+  ```json
+  {
+    "id": "gr_101",
+    "tenantId": "ten_zenmark",
+    "purchaseOrderId": "po_123",
+    "locationId": "loc_wh_lko",
+    "status": "APPROVED",
+    "receivedById": "usr_staff_1",
+    "receivedAt": "2026-12-10T11:00:00.000Z",
+    "submittedAt": "2026-12-10T11:05:00.000Z",
+    "approvedById": "usr_mgr_1",
+    "approvedAt": "2026-12-10T11:10:00.000Z",
+    "rejectedById": null,
+    "rejectedAt": null,
+    "rejectionReason": null,
+    "lines": [
+      {
+        "id": "grl_1",
+        "purchaseOrderLineId": "pol_1",
+        "variantId": "var_iphone16_128",
+        "batchId": "batch_dec_01",
+        "qtyAccepted": 5,
+        "qtyRejected": 0,
+        "serialNumbers": ["356938035643801", "356938035643802", "356938035643803", "356938035643804", "356938035643805"]
+      }
+    ]
+  }
+  ```
 - **Errors:** `403 FORBIDDEN`, `404 NOT_FOUND`.
 
-### 4.5 `POST /api/receiving/receipts/:id/submit`
+### 4.5 `DELETE /api/receiving/receipts/:id` *(DRAFT only)*
+- **Roles:** `ADMIN`, `WAREHOUSE_MANAGER`, `PICKER`, `STORE_STAFF` (must pass `canAccessLocation(req.user!, receipt.locationId)`)
+- **Behavior:** Deletes a `DRAFT` receipt (`status === 'DRAFT'`). Refuses `SUBMITTED`, `APPROVED`, or `REJECTED` receipts with `409 CONFLICT`.
+- **Response (`200 OK`):**
+  ```json
+  { "deleted": true, "id": "gr_101" }
+  ```
+- **Errors:** `403 FORBIDDEN`, `404 NOT_FOUND`, `409 CONFLICT`.
+
+### 4.6 `POST /api/receiving/receipts/:id/submit`
 - **Roles:** `ADMIN`, `WAREHOUSE_MANAGER`, `PICKER`, `STORE_STAFF`
 - **Location Check:** `canAccessLocation(req.user!, receipt.locationId)`
-- **Behavior:** Transitions `DRAFT → SUBMITTED`, re-validates cumulative over-receipt against `PurchaseOrderLine`, sets `submittedAt`.
-- **Response (`200 OK`):** Updated `GoodsReceipt` (`status: "SUBMITTED"`).
+- **Request Body:** Empty (`{}` or no body).
+- **Response (`200 OK`):**
+  ```json
+  {
+    "id": "gr_101",
+    "status": "SUBMITTED",
+    "submittedAt": "2026-12-10T11:05:00.000Z"
+  }
+  ```
 - **Errors:** `403 FORBIDDEN`, `404 NOT_FOUND`, `409 CONFLICT` (not `DRAFT`), `422 UNPROCESSABLE_ENTITY` (over-receipt).
 
-### 4.6 `POST /api/receiving/receipts/:id/approve`
+### 4.7 `POST /api/receiving/receipts/:id/approve`
 - **Roles:** `ADMIN`, `WAREHOUSE_MANAGER`
 - **Headers:** Optional `Idempotency-Key`
 - **Location Check:** `canAccessLocation(req.user!, receipt.locationId)`
-- **Behavior:** Executes the atomic approval transaction (Section 3.2). Rejects if `req.user.id === receipt.receivedById`.
-- **Response (`200 OK`):** Updated `GoodsReceipt` (`status: "APPROVED"`, `approvedById`, `approvedAt`) and created `movementIds` / `serialCount`.
-- **Errors:** `403 FORBIDDEN` (wrong role/location or self-approval), `404 NOT_FOUND`, `409 CONFLICT` (not `SUBMITTED` or already approved/rejected), `409 DUPLICATE_REQUEST` / `409 DUPLICATE_RECORD`, `422 UNPROCESSABLE_ENTITY` (over-receipt).
+- **Request Body:** Empty (`{}` or no body).
+- **Behavior:** Atomic approval transaction (Section 3.2). Self-approval (`req.user.id === receipt.receivedById`) returns **`403 FORBIDDEN`**.
+- **Response (`200 OK`):**
+  ```json
+  {
+    "id": "gr_101",
+    "status": "APPROVED",
+    "approvedById": "usr_mgr_1",
+    "approvedAt": "2026-12-10T11:10:00.000Z",
+    "purchaseOrderStatus": "PARTIALLY_RECEIVED",
+    "createdSerialCount": 5,
+    "movementIds": ["mov_901"]
+  }
+  ```
+  *(For an all-rejected receipt where `qtyAccepted = 0`, `createdSerialCount` is `0` and `movementIds` is `[]`.)*
+- **Errors:** `403 FORBIDDEN` (role, location, or self-approval), `404 NOT_FOUND`, `409 CONFLICT` (not `SUBMITTED`), `409 DUPLICATE_RECORD` / `409 DUPLICATE_REQUEST`, `422 UNPROCESSABLE_ENTITY` (over-receipt).
 
-### 4.7 `POST /api/receiving/receipts/:id/reject`
+### 4.8 `POST /api/receiving/receipts/:id/reject`
 - **Roles:** `ADMIN`, `WAREHOUSE_MANAGER`
 - **Location Check:** `canAccessLocation(req.user!, receipt.locationId)`
-- **Request:** `{ "reason": "Damaged outer packaging; wrong batch" }`
-- **Behavior:** Transitions `SUBMITTED → REJECTED`, records `rejectedById`, `rejectedAt`, `rejectionReason`. Writes **no** `StockMovement` or `Serial` records.
-- **Response (`200 OK`):** Updated `GoodsReceipt` (`status: "REJECTED"`).
+- **Request:**
+  ```json
+  { "reason": "Damaged outer packaging; wrong batch" }
+  ```
+- **Response (`200 OK`):**
+  ```json
+  {
+    "id": "gr_101",
+    "status": "REJECTED",
+    "rejectedById": "usr_mgr_1",
+    "rejectedAt": "2026-12-10T11:12:00.000Z",
+    "rejectionReason": "Damaged outer packaging; wrong batch"
+  }
+  ```
 - **Errors:** `400 VALIDATION_ERROR`, `403 FORBIDDEN`, `404 NOT_FOUND`, `409 CONFLICT` (not `SUBMITTED`).
 
 ---
 
-## 5. Unresolved Design Decisions & Assumptions (For Roberto's Review)
+## 5. Remaining Unresolved Decisions
 
-1. **Serialized vs Quantity-Tracked Enforcement:**
-   - The current `Product` / `Variant` models do **not** have a `requiresSerial: Boolean` (or `trackingType`) flag.
-   - **Assumption in this contract:** If `line.serialNumbers.length > 0`, its length must equal `line.qtyAccepted` (and `Serial` records are created on approval). Should `Product` add a `requiresSerial` flag so the API can strictly reject serialized products submitted without serial numbers?
-2. **Self-Approval Error Code:**
-   - Should `approvedById === receivedById` return `403 FORBIDDEN` (permission rule) or `409 CONFLICT` / `422 UNPROCESSABLE_ENTITY`? Proposal uses `403 FORBIDDEN`.
-3. **Draft vs Direct Submit:**
-   - Since both `POST /api/receiving/receipts` and `POST /api/receiving/receipts/:id/submit` are listed, receipts start as `DRAFT` and transition via `/submit` → `/approve` | `/reject`. Confirm whether `DRAFT` is desired or if `/receipts` should create `SUBMITTED` directly.
-4. **Demo / Faulty Units on Receipt:**
-   - `Serial.condition` (Q2 in `design-document.md`) is still open. Receiving currently creates all accepted serials as `SerialStatus.IN_STOCK` at `receipt.locationId`.
-5. **List Endpoints:**
-   - Should `GET /api/receiving/purchase-orders` and `GET /api/receiving/receipts` (list/filter endpoints) also be included in Phase 2 for Vedant's Receiving UI?
+1. **`Idempotency-Key` on All-Rejected Approvals:** When `qtyAccepted = 0` on all lines, no `StockMovement` is created to persist `Idempotency-Key`. Should `GoodsReceipt` add an optional `approvalIdempotencyKey` (`@@unique([tenantId, approvalIdempotencyKey])`) so retries return `409 DUPLICATE_RECORD` instead of `409 CONFLICT`?
+2. **Demo / Faulty Units (`Serial.condition`):** Q2 in `design-document.md` remains open; accepted serials currently default to `SerialStatus.IN_STOCK`.
