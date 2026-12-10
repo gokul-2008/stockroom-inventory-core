@@ -8,7 +8,7 @@ export interface NormalizedApiError {
 }
 
 const API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL || 'http://localhost:4000/api/v1';
+  import.meta.env.VITE_API_BASE_URL || 'http://localhost:4000/api';
 
 // Explicit development adapter toggle. Defaults to true when no live backend API is configured.
 export const IS_MOCK_ADAPTER_ACTIVE =

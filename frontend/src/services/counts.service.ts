@@ -1,9 +1,9 @@
 import { api } from './api';
-import type { StockCountSession } from '../types/inventory';
+import type { StockCount } from '../types/inventory';
 
 export const countsService = {
-  async createCount(locationId: string): Promise<StockCountSession> {
-    const res = await api.post<StockCountSession>('/counts', { locationId });
+  async createCount(locationId: string): Promise<StockCount> {
+    const res = await api.post<StockCount>('/counts', { locationId });
     return res.data;
   },
 
