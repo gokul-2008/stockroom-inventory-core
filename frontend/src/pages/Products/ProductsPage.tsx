@@ -30,32 +30,32 @@ import { ErrorState, PageHeader } from '../../components/common/StateViews';
 import { formatCurrencyInr, formatDateTime, formatNumber } from '../../utils/formatters';
 
 const createProductSchema = z.object({
-  name: z.string().min(3, 'Product name must be at least 3 characters.'),
-  brand: z.string().min(2, 'Brand is required.'),
+  name: z.string().min(3, 'Product name must be at least 3 characters.').max(120, 'Product name cannot exceed 120 characters.'),
+  brand: z.string().min(2, 'Brand is required.').max(64, 'Brand cannot exceed 64 characters.'),
   category: z.enum(['Smartphones', 'Laptops', 'Televisions', 'Accessories']),
-  description: z.string().min(8, 'Provide a concise technical description.'),
+  description: z.string().min(8, 'Provide a concise technical description.').max(500, 'Description cannot exceed 500 characters.'),
   trackingRequirement: z.enum(['SERIALIZED_IMEI', 'SERIALIZED_SN', 'BATCH_QUANTITY']),
-  sku: z.string().min(4, 'SKU is required.').regex(/^[A-Za-z0-9-]+$/, 'Use alphanumeric and hyphens only.'),
-  barcode: z.string().optional(),
-  color: z.string().min(2, 'Color is required.'),
-  storage: z.string().optional(),
-  modelCode: z.string().min(2, 'Model code is required.'),
-  configuration: z.string().min(2, 'Configuration details required.'),
-  reorderLevel: z.number().min(1, 'Minimum reorder level is 1.'),
-  unitCostInr: z.number().min(100, 'Unit cost must be at least ₹100.'),
+  sku: z.string().min(4, 'SKU is required.').max(64, 'SKU cannot exceed 64 characters.').regex(/^[A-Za-z0-9-]+$/, 'Use alphanumeric and hyphens only.'),
+  barcode: z.string().max(64, 'Barcode cannot exceed 64 characters.').optional(),
+  color: z.string().min(2, 'Color is required.').max(32, 'Color cannot exceed 32 characters.'),
+  storage: z.string().max(32, 'Storage cannot exceed 32 characters.').optional(),
+  modelCode: z.string().min(2, 'Model code is required.').max(64, 'Model code cannot exceed 64 characters.'),
+  configuration: z.string().min(2, 'Configuration details required.').max(120, 'Configuration cannot exceed 120 characters.'),
+  reorderLevel: z.number().min(1, 'Minimum reorder level is 1.').max(1000000),
+  unitCostInr: z.number().min(100, 'Unit cost must be at least ₹100.').max(100000000),
 });
 
 type CreateProductFormValues = z.infer<typeof createProductSchema>;
 
 const addVariantSchema = z.object({
-  sku: z.string().min(4, 'SKU is required.').regex(/^[A-Za-z0-9-]+$/, 'Use alphanumeric and hyphens only.'),
-  barcode: z.string().optional(),
-  color: z.string().min(2, 'Color is required.'),
-  storage: z.string().optional(),
-  modelCode: z.string().min(2, 'Model code is required.'),
-  configuration: z.string().min(2, 'Configuration required.'),
-  reorderLevel: z.number().min(1),
-  unitCostInr: z.number().min(100),
+  sku: z.string().min(4, 'SKU is required.').max(64, 'SKU cannot exceed 64 characters.').regex(/^[A-Za-z0-9-]+$/, 'Use alphanumeric and hyphens only.'),
+  barcode: z.string().max(64, 'Barcode cannot exceed 64 characters.').optional(),
+  color: z.string().min(2, 'Color is required.').max(32, 'Color cannot exceed 32 characters.'),
+  storage: z.string().max(32, 'Storage cannot exceed 32 characters.').optional(),
+  modelCode: z.string().min(2, 'Model code is required.').max(64, 'Model code cannot exceed 64 characters.'),
+  configuration: z.string().min(2, 'Configuration required.').max(120, 'Configuration cannot exceed 120 characters.'),
+  reorderLevel: z.number().min(1).max(1000000),
+  unitCostInr: z.number().min(100).max(100000000),
 });
 
 type AddVariantFormValues = z.infer<typeof addVariantSchema>;

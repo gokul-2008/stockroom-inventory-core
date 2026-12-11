@@ -75,7 +75,7 @@ export const ROLE_SHELL_THEMES: Record<DashboardTier, RoleShellTheme> = {
 };
 
 export function getDashboardTier(role?: EmployeeRole | null): DashboardTier {
-  if (role === 'OPERATIONS_ADMIN') return 'ADMIN';
+  if (role === 'ADMIN' || role === 'OPERATIONS_ADMIN') return 'ADMIN';
   if (role === 'WAREHOUSE_MANAGER' || role === 'STORE_MANAGER') return 'MANAGER';
   return 'STAFF';
 }
@@ -89,12 +89,19 @@ export function getRoleHomeRoute(role?: EmployeeRole | null): string {
 
 export function getRoleDisplayTitle(role?: EmployeeRole | null): string {
   switch (role) {
+    case 'ADMIN':
     case 'OPERATIONS_ADMIN':
       return 'Administrator';
     case 'WAREHOUSE_MANAGER':
       return 'Warehouse Manager';
     case 'STORE_MANAGER':
       return 'Store Manager';
+    case 'PICKER':
+      return 'Order Picker';
+    case 'STORE_STAFF':
+      return 'Store Staff';
+    case 'READ_ONLY':
+      return 'Read-Only Auditor';
     case 'INVENTORY_ANALYST':
       return 'Inventory Staff';
     case 'SERVICE_COORDINATOR':

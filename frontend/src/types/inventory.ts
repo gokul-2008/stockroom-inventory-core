@@ -15,8 +15,12 @@ export type DeviceStatus =
 export type LocationType = 'WAREHOUSE' | 'RETAIL_STORE' | 'SERVICE_CENTRE';
 
 export type EmployeeRole =
-  | 'OPERATIONS_ADMIN'
+  | 'ADMIN'
   | 'WAREHOUSE_MANAGER'
+  | 'PICKER'
+  | 'STORE_STAFF'
+  | 'READ_ONLY'
+  | 'OPERATIONS_ADMIN'
   | 'STORE_MANAGER'
   | 'INVENTORY_ANALYST'
   | 'SERVICE_COORDINATOR';

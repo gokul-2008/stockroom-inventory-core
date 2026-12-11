@@ -47,13 +47,32 @@ export const ImportsPage: React.FC = () => {
 
   const handleFileUpload = async (file: File) => {
     setErrorMsg(null);
-    const ext = file.name.toLowerCase().endsWith('.xlsx') ? 'XLSX' : 'CSV';
+
+    const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5 MB
+    if (file.size > MAX_FILE_SIZE) {
+      setErrorMsg('File size exceeds the 5 MB maximum upload limit.');
+      return;
+    }
+
+    const validExtensions = ['.csv', '.xlsx', '.xls'];
+    const fileNameLower = file.name.toLowerCase();
+    const isValidExt = validExtensions.some((ext) => fileNameLower.endsWith(ext));
+    if (!isValidExt) {
+      setErrorMsg('Unsupported file format. Please upload a valid CSV or XLSX spreadsheet.');
+      return;
+    }
+
+    const ext = fileNameLower.endsWith('.xlsx') || fileNameLower.endsWith('.xls') ? 'XLSX' : 'CSV';
     setFileName(file.name);
     setFileFormat(ext);
 
     try {
       const buffer = await file.arrayBuffer();
       const workbook = XLSX.read(buffer, { type: 'array' });
+      if (!workbook.SheetNames || workbook.SheetNames.length === 0) {
+        setErrorMsg('The uploaded spreadsheet contains no worksheets.');
+        return;
+      }
       const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
       const jsonRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(firstSheet, {
         defval: '',
@@ -64,27 +83,48 @@ export const ImportsPage: React.FC = () => {
         return;
       }
 
+      const MAX_ROWS = 5000;
+      const MAX_COLUMNS = 50;
+      if (jsonRows.length > MAX_ROWS) {
+        setErrorMsg(`File contains too many rows (${jsonRows.length}). Maximum allowed is ${MAX_ROWS}.`);
+        return;
+      }
+
+      const headers = Object.keys(jsonRows[0] || {});
+      if (headers.length > MAX_COLUMNS) {
+        setErrorMsg(`File contains too many columns (${headers.length}). Maximum allowed is ${MAX_COLUMNS}.`);
+        return;
+      }
+
+      const sanitizeCell = (val: unknown): string => {
+        let str = String(val ?? '').trim();
+        if (/^[=+\-@]/.test(str)) {
+          str = `'${str}`;
+        }
+        return str;
+      };
+
       const normalizedRows = jsonRows.map((row) => {
         const out: Record<string, string> = {};
         Object.entries(row).forEach(([k, v]) => {
-          out[k] = String(v ?? '').trim();
+          out[sanitizeCell(k)] = sanitizeCell(v);
         });
         return out;
       });
 
-      const headers = Object.keys(normalizedRows[0]);
-      setRawHeaders(headers);
+      const normalizedHeaders = Object.keys(normalizedRows[0]);
+      setRawHeaders(normalizedHeaders);
       setRawRows(normalizedRows);
       setFileHash(generateSimpleHash(`${file.name}:${JSON.stringify(normalizedRows)}`));
 
       setColumnMap({
-        sku: headers.find((h) => h.toLowerCase().includes('sku')) || headers[0] || '',
+        sku: normalizedHeaders.find((h) => h.toLowerCase().includes('sku')) || normalizedHeaders[0] || '',
         location:
-          headers.find((h) => h.toLowerCase().includes('loc')) || headers[1] || headers[0] || '',
+          normalizedHeaders.find((h) => h.toLowerCase().includes('loc')) || normalizedHeaders[1] || normalizedHeaders[0] || '',
         qty:
-          headers.find((h) => h.toLowerCase().includes('qty') || h.toLowerCase().includes('quant')) ||
-          headers[2] ||
-          headers[0] ||
+          normalizedHeaders.find((h) => h.toLowerCase().includes('qty') || h.toLowerCase().includes('quant')) ||
+          normalizedHeaders[2] ||
+          normalizedHeaders[0] ||
           '',
       });
       setStep('PREVIEW');
