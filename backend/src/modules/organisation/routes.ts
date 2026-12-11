@@ -32,11 +32,10 @@ organisationRouter.post('/locations', requireRole('ADMIN'), async (req, res) => 
   const { tenantId } = req.user!;
   const { parentId, type } = parsed.data;
 
+  // A parent must belong to the same company; a bin must sit inside a warehouse.
+  const parent = parentId ? await prisma.location.findFirst({ where: { id: parentId, tenantId } }) : null;
+  if (parentId && !parent) throw notFound('Parent location');
   if (type === 'BIN') {
-    // A bin must sit inside a warehouse of the same tenant.
-    const parent = parentId
-      ? await prisma.location.findFirst({ where: { id: parentId, tenantId } })
-      : null;
     if (!parent) throw notFound('Parent warehouse');
     if (parent.type !== 'WAREHOUSE') throw unprocessable('A bin can only be inside a warehouse');
   }
