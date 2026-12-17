@@ -52,10 +52,11 @@ services:
         value: "false"
     routes:
       # The browser calls /api on the same site, and Render forwards it to the API (no CORS needed).
-      # If Render gives the API a different address, change this destination to match it.
+      # Render added a suffix to the API hostname (stockroom-api-iadc). If the API is renamed or recreated,
+      # update this destination to its real address.
       - type: rewrite
         source: /api/*
-        destination: https://stockroom-api.onrender.com/api/*
+        destination: https://stockroom-api-iadc.onrender.com/api/*
       # Single-page app: every other path serves index.html.
       - type: rewrite
         source: /*

@@ -12,14 +12,14 @@ The file `render.yaml` at the repository root describes three things: a PostgreS
 3. Apply. The first build takes a few minutes.
 
 ## 3. Check that it works
-- API: open `https://<stockroom-api>.onrender.com/health`. It should return `{"ok":true}`.
-- Login: `POST https://<stockroom-api>.onrender.com/api/auth/login` with the admin email and password returns a token and the user.
+- API: open `https://stockroom-api-iadc.onrender.com/health`. It should return `{"ok":true}`.
+- Login: `POST https://stockroom-api-iadc.onrender.com/api/auth/login` with the admin email and password returns a token and the user.
 - Site: open the `stockroom-web` URL and sign in with the same email and password. The first screen should show the staging company.
 
 ## 4. If something fails
 - **Build fails on the frontend:** the build uses `npm ci --legacy-peer-deps` because of a peer-version conflict between `vite` and `@vitejs/plugin-react`. Fixing the versions in `frontend/package.json` removes the need for that flag.
 - **API does not start:** read the logs. `prisma migrate deploy` stops the start if a migration fails. A seed failure does not stop the API; it is logged as `Staging seed failed`.
-- **Site loads but login says "Failed to fetch" or shows 404 on `/api`:** the rewrite in `render.yaml` points to `https://stockroom-api.onrender.com`. If Render gave the API another name (for example with a suffix), change the `destination` to the real API address and redeploy the site.
+- **Site loads but login says "Failed to fetch" or shows 404 on `/api`:** the rewrite in `render.yaml` points to `https://stockroom-api-iadc.onrender.com`. Render adds a suffix when the plain name is taken; if the API address is different, change the `destination` to the real one and redeploy the site.
 
 ## 5. Notes
 - The free plan sleeps after inactivity. The first request after a pause can take about a minute.
