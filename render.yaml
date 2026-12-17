@@ -1,0 +1,62 @@
+# Render Blueprint for the StockRoom staging environment.
+# Creates the PostgreSQL database, the backend API and the frontend site. See docs/deployment/render-staging.md.
+databases:
+  - name: stockroom-db
+    plan: free
+    databaseName: stockroom
+    user: stockroom
+    postgresMajorVersion: "16"
+
+services:
+  - type: web
+    name: stockroom-api
+    runtime: node
+    plan: free
+    rootDir: backend
+    # Dev dependencies are needed to build (TypeScript) and to run migrations (Prisma CLI).
+    buildCommand: npm ci --include=dev && npx prisma generate && npm run build
+    # Migrations run on every start (a failure stops the deploy). The staging seed only creates what is
+    # missing; if it fails, the API still starts and the error is in the logs.
+    startCommand: npx prisma migrate deploy && (node dist/scripts/seed-staging.js || echo "Staging seed failed, see above") && node dist/server.js
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: stockroom-db
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true
+      - key: AUTH_DEV_HEADER
+        value: "false"
+      # Set these two in the Render dashboard when the Blueprint asks; they are the staging login.
+      - key: STAGING_ADMIN_EMAIL
+        sync: false
+      - key: STAGING_ADMIN_PASSWORD
+        sync: false
+
+  - type: web
+    name: stockroom-web
+    runtime: static
+    rootDir: frontend
+    # --legacy-peer-deps: the frontend has a peer-version conflict (vite 8 vs plugin-react 4.7) that npm ci rejects.
+    buildCommand: npm ci --legacy-peer-deps && npm run build
+    staticPublishPath: dist
+    envVars:
+      - key: VITE_API_BASE_URL
+        value: /api
+      - key: VITE_USE_MOCK_ADAPTER
+        value: "false"
+    routes:
+      # The browser calls /api on the same site, and Render forwards it to the API (no CORS needed).
+      # If Render gives the API a different address, change this destination to match it.
+      - type: rewrite
+        source: /api/*
+        destination: https://stockroom-api.onrender.com/api/*
+      # Single-page app: every other path serves index.html.
+      - type: rewrite
+        source: /*
+        destination: /index.html

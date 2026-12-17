@@ -16,6 +16,11 @@ const VALID_ROLES: EmployeeRole[] = [
   'STORE_MANAGER',
   'INVENTORY_ANALYST',
   'SERVICE_COORDINATOR',
+  // Roles returned by the live backend (/api/auth/login and /api/auth/me).
+  'ADMIN',
+  'PICKER',
+  'STORE_STAFF',
+  'READ_ONLY',
 ];
 
 function resolveDevDirectoryUser(emailInput: string): Employee {
