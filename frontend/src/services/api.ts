@@ -18,9 +18,24 @@ export const api: AxiosInstance = axios.create({
   timeout: 15000,
 });
 
+// The login stores the session as JSON under this key (see authService). Read the token from it,
+// so requests carry the same Bearer token the rest of the app uses.
+const SESSION_KEY = 'stockroom_session_v1';
+
+function readSessionToken(): string | null {
+  const raw = localStorage.getItem(SESSION_KEY) ?? sessionStorage.getItem(SESSION_KEY);
+  if (!raw) return localStorage.getItem('stockroom_auth_token');
+  try {
+    const token = (JSON.parse(raw) as { token?: unknown }).token;
+    return typeof token === 'string' ? token : null;
+  } catch {
+    return null;
+  }
+}
+
 api.interceptors.request.use(
   (config: InternalAxiosRequestConfig) => {
-    const token = localStorage.getItem('stockroom_auth_token');
+    const token = readSessionToken();
     if (token && config.headers) {
       config.headers.Authorization = `Bearer ${token}`;
     }
@@ -43,6 +58,8 @@ api.interceptors.response.use(
       if (status === 401) {
         localStorage.removeItem('stockroom_auth_token');
         localStorage.removeItem('stockroom_session');
+        localStorage.removeItem(SESSION_KEY);
+        sessionStorage.removeItem(SESSION_KEY);
         if (window.location.pathname !== '/login') {
           window.location.href = '/login';
         }
