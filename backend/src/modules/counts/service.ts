@@ -8,9 +8,11 @@ import { onHand, recordMovement } from '../stock-ledger-bridge/index.js';
 import { movementKey, type IdempotencyOptions } from '../../utils/idempotency.js';
 import { computeVariance, initialVarianceStatus } from './variance.js';
 
-async function getOpenCount(tenantId: string, countId: string) {
-  const count = await prisma.stockCount.findFirst({ where: { id: countId, tenantId } });
+/** Loads a count of the user's company and checks the user may work at its location. */
+async function getCountForUser(user: AuthUser, countId: string) {
+  const count = await prisma.stockCount.findFirst({ where: { id: countId, tenantId: user.tenantId } });
   if (!count) throw notFound('Count');
+  if (!canAccessLocation(user, count.locationId)) throw forbidden('No access to this location');
   return count;
 }
 
@@ -68,7 +70,7 @@ export function recordCountLine(
 }
 
 export async function submitCount(user: AuthUser, countId: string) {
-  const count = await getOpenCount(user.tenantId, countId);
+  const count = await getCountForUser(user, countId);
   if (count.status !== 'OPEN') throw conflict('Count has already been submitted');
   return prisma.stockCount.update({
     where: { id: count.id },
@@ -91,8 +93,11 @@ export function decideVariance(
   return prisma.$transaction(async (tx) => {
     const count = await tx.stockCount.findFirst({ where: { id: countId, tenantId: user.tenantId } });
     if (!count) throw notFound('Count');
+    if (!canAccessLocation(user, count.locationId)) throw forbidden('No access to this location');
     if (count.status !== 'SUBMITTED') throw conflict('Count must be submitted before variances can be decided');
 
+    // Locks the line: two simultaneous decisions must not both see PENDING and adjust stock twice.
+    await tx.$queryRaw`SELECT id FROM "CountLine" WHERE id = ${lineId} FOR UPDATE`;
     const line = await tx.countLine.findFirst({ where: { id: lineId, countId } });
     if (!line) throw notFound('Count line');
     if (line.varianceStatus !== 'PENDING') throw conflict(`Variance is already ${line.varianceStatus}`);
@@ -118,7 +123,7 @@ export function decideVariance(
 }
 
 export async function closeCount(user: AuthUser, countId: string) {
-  const count = await getOpenCount(user.tenantId, countId);
+  const count = await getCountForUser(user, countId);
   if (count.status !== 'SUBMITTED') throw conflict('Only a submitted count can be closed');
   const pending = await prisma.countLine.count({ where: { countId, varianceStatus: 'PENDING' } });
   if (pending > 0) throw conflict(`There are ${pending} variance(s) pending approval`);

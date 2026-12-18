@@ -3,8 +3,8 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../../config/prisma.js';
-import { requireRole } from '../../middleware/auth.js';
-import { validationError, conflict, notFound } from '../../utils/errors.js';
+import { canAccessLocation, requireRole } from '../../middleware/auth.js';
+import { validationError, conflict, forbidden, notFound } from '../../utils/errors.js';
 import { countryCode } from '../../utils/country.js';
 import { param } from '../../utils/params.js';
 
@@ -27,7 +27,12 @@ const productSchema = z.object({
 
 const patchProductSchema = productSchema.omit({ variants: true }).partial();
 
-const serialsSchema = z.object({ serialNumbers: z.array(z.string().min(1)).min(1) });
+// locationId: where the devices are now. Without it the serials are registered but cannot be
+// dispatched until a receipt places them at a location.
+const serialsSchema = z.object({
+  serialNumbers: z.array(z.string().min(1)).min(1),
+  locationId: z.string().min(1).optional(),
+});
 
 async function assertUniqueCodes(tenantId: string, variants: z.infer<typeof variantInput>[]) {
   const skus = variants.map((v) => v.sku);
@@ -110,18 +115,34 @@ itemsRouter.get('/variants/by-barcode/:barcode', async (req, res) => {
 itemsRouter.post('/variants/:id/serials', requireRole('ADMIN', 'WAREHOUSE_MANAGER'), async (req, res) => {
   const parsed = serialsSchema.safeParse(req.body);
   if (!parsed.success) throw validationError(parsed.error.flatten());
-  const { tenantId } = req.user!;
+  const user = req.user!;
+  const { tenantId } = user;
+  const { serialNumbers, locationId } = parsed.data;
   const variant = await prisma.variant.findFirst({ where: { id: param(req.params.id), tenantId } });
   if (!variant) throw notFound('Variant');
 
+  if (locationId) {
+    const location = await prisma.location.findFirst({ where: { id: locationId, tenantId } });
+    if (!location) throw notFound('Location');
+    if (!canAccessLocation(user, location.id)) throw forbidden('No access to this location');
+  }
+
+  if (new Set(serialNumbers).size !== serialNumbers.length) {
+    throw conflict('Serial repeated within the same request');
+  }
   const existing = await prisma.serial.findFirst({
-    where: { tenantId, serialNumber: { in: parsed.data.serialNumbers } },
+    where: { tenantId, serialNumber: { in: serialNumbers } },
     select: { serialNumber: true },
   });
   if (existing) throw conflict(`Serial already registered: ${existing.serialNumber}`);
 
   await prisma.serial.createMany({
-    data: parsed.data.serialNumbers.map((serialNumber) => ({ tenantId, variantId: variant.id, serialNumber })),
+    data: serialNumbers.map((serialNumber) => ({
+      tenantId,
+      variantId: variant.id,
+      serialNumber,
+      locationId: locationId ?? null,
+    })),
   });
   res.status(201).json({ created: parsed.data.serialNumbers.length });
 });
