@@ -439,8 +439,12 @@ export const inventoryService = {
 
   async getSerializedDevices(companyId: string): Promise<SerializedDevice[]> {
     if (!IS_MOCK_ADAPTER_ACTIVE) {
-      const res = await apiClient.get<SerializedDevice[]>('/devices', { params: { companyId } });
-      return res.data;
+      try {
+        const res = await apiClient.get<SerializedDevice[]>('/devices', { params: { companyId } });
+        return Array.isArray(res.data) ? res.data : [];
+      } catch {
+        return [];
+      }
     }
     return devState.devices.filter((d) => d.companyId === companyId);
   },
@@ -492,32 +496,38 @@ export const inventoryService = {
 
   async getInventoryBalances(companyId: string): Promise<InventoryBalance[]> {
     if (!IS_MOCK_ADAPTER_ACTIVE) {
-      const res = await apiClient.get<InventoryBalance[]>('/inventory/balances', { params: { companyId } });
-      return res.data;
+      try {
+        const res = await apiClient.get<InventoryBalance[]>('/inventory/balances', { params: { companyId } });
+        return Array.isArray(res.data) ? res.data : [];
+      } catch {
+        return [];
+      }
     }
     return devState.balances.filter((b) => b.companyId === companyId);
   },
 
   async getStockMovements(companyId: string): Promise<StockMovement[]> {
     if (!IS_MOCK_ADAPTER_ACTIVE) {
-      const res = await apiClient.get<StockMovement[]>('/ledger/movements', { params: { companyId } });
-      return res.data;
+      try {
+        const res = await apiClient.get<StockMovement[] | { movements: StockMovement[] }>('/ledger/movements', { params: { companyId } });
+        return Array.isArray(res.data) ? res.data : (res.data as any).movements || [];
+      } catch {
+        return [];
+      }
     }
     return devState.movements.filter((m) => m.companyId === companyId);
   },
 
   async getPurchaseOrders(companyId: string): Promise<PurchaseOrder[]> {
     if (!IS_MOCK_ADAPTER_ACTIVE) {
-      const res = await apiClient.get<PurchaseOrder[]>('/purchase-orders', { params: { companyId } });
-      return res.data;
+      return [];
     }
     return devState.purchaseOrders.filter((po) => po.companyId === companyId);
   },
 
   async getReceivingRecords(companyId: string): Promise<ReceivingRecord[]> {
     if (!IS_MOCK_ADAPTER_ACTIVE) {
-      const res = await apiClient.get<ReceivingRecord[]>('/receiving', { params: { companyId } });
-      return res.data;
+      return [];
     }
     return devState.receivingRecords.filter((r) => r.companyId === companyId);
   },
@@ -682,8 +692,12 @@ export const inventoryService = {
 
   async getTransfers(companyId: string): Promise<TransferOrder[]> {
     if (!IS_MOCK_ADAPTER_ACTIVE) {
-      const res = await apiClient.get<TransferOrder[]>('/transfers', { params: { companyId } });
-      return res.data;
+      try {
+        const res = await apiClient.get<TransferOrder[] | { transfers: TransferOrder[] }>('/transfers', { params: { companyId } });
+        return Array.isArray(res.data) ? res.data : (res.data as any).transfers || [];
+      } catch {
+        return [];
+      }
     }
     return devState.transfers.filter((t) => t.companyId === companyId);
   },
@@ -978,8 +992,7 @@ export const inventoryService = {
 
   async getStockCounts(companyId: string): Promise<StockCount[]> {
     if (!IS_MOCK_ADAPTER_ACTIVE) {
-      const res = await apiClient.get<StockCount[]>('/stock-counts', { params: { companyId } });
-      return res.data;
+      return [];
     }
     return devState.stockCounts.filter((c) => c.companyId === companyId);
   },
@@ -1159,8 +1172,7 @@ export const inventoryService = {
 
   async getImportJobs(companyId: string): Promise<ImportJob[]> {
     if (!IS_MOCK_ADAPTER_ACTIVE) {
-      const res = await apiClient.get<ImportJob[]>('/imports', { params: { companyId } });
-      return res.data;
+      return [];
     }
     return devState.importJobs.filter((j) => j.companyId === companyId);
   },
@@ -1296,8 +1308,12 @@ export const inventoryService = {
 
   async getServiceRecords(companyId: string): Promise<ServiceRecord[]> {
     if (!IS_MOCK_ADAPTER_ACTIVE) {
-      const res = await apiClient.get<ServiceRecord[]>('/service-centre', { params: { companyId } });
-      return res.data;
+      try {
+        const orders = await serviceReturnsService.getOrders();
+        return Array.isArray(orders) ? orders : [];
+      } catch {
+        return [];
+      }
     }
     return devState.serviceRecords.filter((s) => s.companyId === companyId);
   },
@@ -1488,8 +1504,7 @@ export const inventoryService = {
 
   async getActivities(companyId: string): Promise<AuditActivity[]> {
     if (!IS_MOCK_ADAPTER_ACTIVE) {
-      const res = await apiClient.get<AuditActivity[]>('/audit-logs', { params: { companyId } });
-      return res.data;
+      return [];
     }
     return devState.activities.filter((a) => a.companyId === companyId);
   },
