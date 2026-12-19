@@ -2,18 +2,20 @@
 
 **Author:** Gokul  
 **Branch:** `feature/ledger-receiving`  
-**Status:** PROPOSAL ONLY — Do not apply until Roberto approves the migration diff.
+**Status:** Synchronized with `backend/prisma/schema.prisma` and migration `20261214190500_receiving_models` (pending Roberto's review before applying to shared DB).
+
+> [!IMPORTANT]
+> **Migration Ordering:** Migration `20261214190500_receiving_models` is ordered after `20261207150000_movement_variant_company`.
 
 ---
 
-## 1. Summary of Proposed Changes to `backend/prisma/schema.prisma`
+## 1. Summary of Changes in `backend/prisma/schema.prisma`
 
 1. Add `PurchaseOrderStatus` and `GoodsReceiptStatus` enums.
-2. Add `requiresSerial Boolean @default(false)` to `Variant`.
-3. Add `@@unique([tenantId, id])` to `Location` (target for composite FKs from `PurchaseOrder` and `GoodsReceipt`).
-4. Add relations on `Tenant`, `Location`, `User`, `Variant`, and `Batch`.
-5. Add models `PurchaseOrder`, `PurchaseOrderLine`, `GoodsReceipt`, and `GoodsReceiptLine` with composite foreign keys and unique constraints.
-6. Add PostgreSQL `CHECK` constraints in the migration SQL for quantities and second-user approval.
+2. Add `requiresSerial Boolean @default(false)` to **`Variant`** (not `Product`).
+3. Add `@@unique([tenantId, id])` to `Location` (composite FK target for `PurchaseOrder` and `GoodsReceipt`).
+4. Add models `PurchaseOrder`, `PurchaseOrderLine`, `GoodsReceipt`, and `GoodsReceiptLine` with composite foreign keys, unique constraints, and `onDelete: Restrict` where agreed. (`Serial.locationId` composite FK is excluded from this migration and handled separately by the Serial module.)
+5. Add PostgreSQL `CHECK` constraints in the migration SQL for quantities and second-user approval.
 
 ---
 
@@ -42,10 +44,11 @@ enum GoodsReceiptStatus {
 ```prisma
 model Tenant {
   // ...existing fields...
-  purchaseOrders PurchaseOrder[]
-  poLines        PurchaseOrderLine[]
-  goodsReceipts  GoodsReceipt[]
-  receiptLines   GoodsReceiptLine[]
+  purchaseOrders      PurchaseOrder[]
+  poLines             PurchaseOrderLine[]
+  goodsReceipts       GoodsReceipt[]
+  receiptLines        GoodsReceiptLine[]
+  goodsReceiptSerials GoodsReceiptSerial[]
 }
 
 model Location {
@@ -68,10 +71,22 @@ model User {
 
 model Variant {
   // ...existing fields...
-  requiresSerial Boolean @default(false) // NEW: enforces IMEI/serial capture on receipt
+  requiresSerial Boolean @default(false) // NEW: belongs to Variant, not Product
 
-  purchaseOrderLines PurchaseOrderLine[]
-  goodsReceiptLines  GoodsReceiptLine[]
+  purchaseOrderLines  PurchaseOrderLine[]
+  goodsReceiptLines   GoodsReceiptLine[]
+  goodsReceiptSerials GoodsReceiptSerial[]
+}
+
+// Serial adds @@unique([tenantId, id]) and goodsReceiptSerial back-relation for tenant-aware
+// GoodsReceiptSerial linking. Serial.locationId composite FK is handled separately.
+model Serial {
+  // ...existing fields...
+  goodsReceiptSerial GoodsReceiptSerial?
+
+  @@unique([tenantId, serialNumber])
+  @@unique([tenantId, id])
+  @@unique([tenantId, id, variantId])
 }
 
 model Batch {
@@ -99,8 +114,9 @@ model PurchaseOrder {
   createdAt    DateTime            @default(now())
   updatedAt    DateTime            @updatedAt
 
-  lines    PurchaseOrderLine[]
-  receipts GoodsReceipt[]
+  lines            PurchaseOrderLine[]
+  receipts         GoodsReceipt[]
+  receiptLocations GoodsReceipt[]      @relation("ReceiptLocationMatch")
 
   @@unique([tenantId, poNumber])
   @@unique([tenantId, id])
@@ -112,20 +128,22 @@ model PurchaseOrder {
 model PurchaseOrderLine {
   id              String        @id @default(cuid())
   purchaseOrderId String
-  purchaseOrder   PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
   tenantId        String
   tenant          Tenant        @relation(fields: [tenantId], references: [id])
+  // Composite FK: PO line must belong to the same tenant as its PurchaseOrder.
+  purchaseOrder   PurchaseOrder @relation(fields: [tenantId, purchaseOrderId], references: [tenantId, id], onDelete: Restrict)
   variantId       String
+  // Composite FK: Variant must belong to the same tenant.
   variant         Variant       @relation(fields: [tenantId, variantId], references: [tenantId, id])
   qtyOrdered      Int
   notes           String?
 
-  receiptLines GoodsReceiptLine[] @relation("ReceiptLinePO")
+  receiptLines        GoodsReceiptLine[] @relation("ReceiptLinePO")
   receiptVariantLines GoodsReceiptLine[] @relation("ReceiptLinePOVariant")
 
   @@unique([purchaseOrderId, variantId])
-  @@unique([purchaseOrderId, id])
-  @@unique([id, variantId])
+  @@unique([tenantId, purchaseOrderId, id])
+  @@unique([tenantId, id, variantId])
 }
 
 model GoodsReceipt {
@@ -154,6 +172,7 @@ model GoodsReceipt {
   lines GoodsReceiptLine[]
 
   @@unique([tenantId, idempotencyKey])
+  @@unique([id, tenantId, purchaseOrderId])
   @@index([tenantId, purchaseOrderId])
   @@index([tenantId, status])
 }
@@ -161,35 +180,51 @@ model GoodsReceipt {
 model GoodsReceiptLine {
   id                  String            @id @default(cuid())
   receiptId           String
-  receipt             GoodsReceipt      @relation(fields: [receiptId], references: [id], onDelete: Cascade)
-  purchaseOrderId     String
-  purchaseOrderLineId String
-  poLine              PurchaseOrderLine @relation("ReceiptLinePO", fields: [purchaseOrderId, purchaseOrderLineId], references: [purchaseOrderId, id])
-  poLineVariant       PurchaseOrderLine @relation("ReceiptLinePOVariant", fields: [purchaseOrderLineId, variantId], references: [id, variantId])
   tenantId            String
   tenant              Tenant            @relation(fields: [tenantId], references: [id])
+  purchaseOrderId     String
+  receipt             GoodsReceipt      @relation(fields: [receiptId, tenantId, purchaseOrderId], references: [id, tenantId, purchaseOrderId], onDelete: Restrict)
+  purchaseOrderLineId String
+  poLine              PurchaseOrderLine    @relation("ReceiptLinePO", fields: [tenantId, purchaseOrderId, purchaseOrderLineId], references: [tenantId, purchaseOrderId, id], onDelete: Restrict)
   variantId           String
-  variant             Variant           @relation(fields: [tenantId, variantId], references: [tenantId, id])
+  poLineVariant       PurchaseOrderLine    @relation("ReceiptLinePOVariant", fields: [tenantId, purchaseOrderLineId, variantId], references: [tenantId, id, variantId], onDelete: Restrict)
+  variant             Variant              @relation(fields: [tenantId, variantId], references: [tenantId, id])
   batchId             String?
-  batch               Batch?            @relation("ReceiptBatch", fields: [tenantId, batchId], references: [tenantId, id], onDelete: Restrict)
-  batchOfVariant      Batch?            @relation("ReceiptBatchVariant", fields: [batchId, variantId], references: [id, variantId], onDelete: Restrict)
+  batch               Batch?               @relation("ReceiptBatch", fields: [tenantId, batchId], references: [tenantId, id], onDelete: Restrict)
+  batchOfVariant      Batch?               @relation("ReceiptBatchVariant", fields: [batchId, variantId], references: [id, variantId], onDelete: Restrict)
   qtyAccepted         Int
-  qtyRejected         Int               @default(0)
-  serialNumbers       String[]          @default([])
+  qtyRejected         Int                  @default(0)
+  serials             GoodsReceiptSerial[]
 
+  @@unique([tenantId, id, variantId])
   @@index([receiptId])
   @@index([purchaseOrderLineId])
   @@index([batchId])
 }
-```
 
-*(Note: In `PurchaseOrder`, add `receiptLocations GoodsReceipt[] @relation("ReceiptLocationMatch")` to pair with `poLocation`.)*
+model GoodsReceiptSerial {
+  id            String           @id @default(cuid())
+  tenantId      String
+  tenant        Tenant           @relation(fields: [tenantId], references: [id])
+  receiptLineId String
+  variantId     String
+  receiptLine   GoodsReceiptLine @relation(fields: [tenantId, receiptLineId, variantId], references: [tenantId, id, variantId], onDelete: Restrict)
+  variant       Variant          @relation(fields: [tenantId, variantId], references: [tenantId, id])
+  serialNumber  String
+  serialId      String?
+  serial        Serial?          @relation(fields: [tenantId, serialId, variantId], references: [tenantId, id, variantId], onDelete: Restrict)
+  createdAt     DateTime         @default(now())
+
+  @@unique([tenantId, serialNumber])
+  @@unique([tenantId, serialId, variantId])
+  @@index([receiptLineId])
+  @@index([tenantId, receiptLineId])
+}
+```
 
 ---
 
 ## 3. Required PostgreSQL `CHECK` Constraints (Custom Migration SQL)
-
-Prisma does not emit `CHECK` constraints automatically, so the migration SQL must append:
 
 ```sql
 ALTER TABLE "PurchaseOrderLine"
@@ -199,6 +234,10 @@ ALTER TABLE "PurchaseOrderLine"
 ALTER TABLE "GoodsReceipt"
   ADD CONSTRAINT "GoodsReceipt_approver_differs_from_receiver"
   CHECK ("approvedById" IS NULL OR "approvedById" <> "receivedById");
+
+ALTER TABLE "GoodsReceipt"
+  ADD CONSTRAINT "GoodsReceipt_approved_requires_approver"
+  CHECK ("status" <> 'APPROVED' OR ("approvedById" IS NOT NULL AND "approvedAt" IS NOT NULL));
 
 ALTER TABLE "GoodsReceiptLine"
   ADD CONSTRAINT "GoodsReceiptLine_qtyAccepted_non_negative"
@@ -212,10 +251,3 @@ ALTER TABLE "GoodsReceiptLine"
   ADD CONSTRAINT "GoodsReceiptLine_total_qty_positive"
   CHECK ("qtyAccepted" + "qtyRejected" > 0);
 ```
-
----
-
-## 4. Compatibility & Unresolved Notes
-
-- Follows `StockMovement` and `Batch` composite FK patterns (`(tenantId, variantId)`, `(tenantId, batchId)`, `(batchId, variantId)`), plus `(tenantId, locationId)` and `(purchaseOrderLineId, variantId)`.
-- **Unresolved decision:** Whether `GoodsReceipt` should also include `approvalIdempotencyKey String?` (`@@unique([tenantId, approvalIdempotencyKey])`) for retries of all-rejected approvals (`qtyAccepted = 0`) where no `StockMovement` row is created.
