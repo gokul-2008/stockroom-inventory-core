@@ -1,11 +1,10 @@
-import type { Tx } from '../stock-ledger-bridge/index.js';
 import {
+  ImportExecutionError,
   executeImportJob,
-  type ImportDeduplicationStore,
+  type ImportExecutionDeps,
   type ImportJobPayload,
   type ImportJobResult,
   type ImportJobStatus,
-  type LedgerBridgePort,
 } from './loader.js';
 import { DEFAULT_IMPORT_JOB_OPTIONS, type ImportQueueJobOptions } from './redisConfig.js';
 
@@ -34,11 +33,7 @@ export class InMemoryImportQueue implements ImportQueueDriver {
   private readonly options: ImportQueueJobOptions;
 
   constructor(
-    private readonly deps: {
-      dedupStore: ImportDeduplicationStore;
-      ledger: LedgerBridgePort;
-      runInTransaction: <T>(fn: (tx: Tx) => Promise<T>) => Promise<T>;
-    },
+    private readonly deps: ImportExecutionDeps,
     options: Partial<ImportQueueJobOptions> = {},
   ) {
     this.options = { ...DEFAULT_IMPORT_JOB_OPTIONS, ...options };
@@ -84,24 +79,31 @@ export class InMemoryImportQueue implements ImportQueueDriver {
 
       if (job.attempts < this.options.attempts) {
         job.status = 'QUEUED';
+        if (err instanceof ImportExecutionError) {
+          job.result = err.partialResult;
+        }
         this.pendingIds.push(jobId);
         return null;
       }
 
-      const failedResult: ImportJobResult = {
-        jobId: job.payload.jobId,
-        tenantId: job.payload.tenantId,
-        fileName: job.payload.fileName,
-        fileHash: job.payload.fileHash,
-        status: 'FAILED',
-        attempts: job.attempts,
-        totalRows: 0,
-        loadedCount: 0,
-        correctedCount: 0,
-        leftOutCount: 0,
-        rows: [],
-        error: message,
-      };
+      const failedResult: ImportJobResult =
+        err instanceof ImportExecutionError
+          ? err.partialResult
+          : {
+              jobId: job.payload.jobId,
+              tenantId: job.payload.tenantId,
+              fileName: job.payload.fileName,
+              fileHash: job.payload.fileHash,
+              status: 'FAILED',
+              attempts: job.attempts,
+              totalRows: 0,
+              loadedCount: 0,
+              correctedCount: 0,
+              leftOutCount: 0,
+              unprocessedCount: 0,
+              rows: [],
+              error: message,
+            };
       job.status = 'FAILED';
       job.result = failedResult;
       return failedResult;
