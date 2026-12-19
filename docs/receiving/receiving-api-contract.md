@@ -2,7 +2,7 @@
 
 **Author:** Gokul  
 **Branch:** `feature/ledger-receiving`  
-**Status:** UPDATED WITH ROBERTO'S CONFIRMED DECISIONS — Ready for final schema migration sign-off (see `docs/receiving/receiving-prisma-schema-diff.md`).
+**Status:** UPDATED WITH ROBERTO'S REVIEW — Ready for final schema migration sign-off (see [docs/receiving/receiving-prisma-schema-diff.md](receiving-prisma-schema-diff.md)).
 
 ---
 
@@ -16,7 +16,7 @@ This contract follows the existing conventions in `backend/`:
   ```json
   { "error": { "code": "ERROR_CODE", "message": "Human-readable message", "details": null } }
   ```
-- **Idempotency (`src/utils/idempotency.ts`):** Uses the `Idempotency-Key` header (`8–100` chars matching `/^[A-Za-z0-9_.:-]{8,100}$/`). Multi-line ledger writes use `movementKey(opts, 'receiving', index)`.
+- **Idempotency (`src/utils/idempotency.ts`):** Uses the `Idempotency-Key` header (`8–100` chars matching `/^[A-Za-z0-9_.:-]{8,100}$/`). A repeated `Idempotency-Key` returns **HTTP `409 DUPLICATE_REQUEST`**, consistent with the Transfers module. Multi-line ledger writes use `movementKey(opts, 'receiving', index)`.
 - **Stock Ledger Integration (`src/modules/stock-ledger-bridge/index.ts`):** All stock additions go through `recordMovement(tx, ...)` with `type: 'RECEIPT'`. No direct stock balance mutations exist.
 
 ---
@@ -24,48 +24,62 @@ This contract follows the existing conventions in `backend/`:
 ## 2. Confirmed Data Model Design (Proposal Summary)
 
 > [!IMPORTANT]
-> Exact Prisma diffs and migration SQL are detailed in [docs/receiving/receiving-prisma-schema-diff.md](receiving-prisma-schema-diff.md). `schema.prisma` is not modified yet.
+> Exact Prisma diffs and migration SQL are detailed in [docs/receiving/receiving-prisma-schema-diff.md](receiving-prisma-schema-diff.md). `schema.prisma` is not modified yet, and the future migration must be ordered after `20261207150000_movement_variant_company`.
 
 ### 2.1 Enums & `Variant.requiresSerial`
 - `PurchaseOrderStatus`: `OPEN | PARTIALLY_RECEIVED | RECEIVED | CANCELLED` *(PO cancellation endpoint is Phase Two)*.
 - `GoodsReceiptStatus`: `DRAFT | SUBMITTED | APPROVED | REJECTED`.
-- `Variant.requiresSerial`: `Boolean @default(false)` (added to `Variant`, not `Product`).
+- `Variant.requiresSerial`: `Boolean @default(false)` (belongs to **`Variant`**, not `Product`).
   - If `variant.requiresSerial === true` and `qtyAccepted > 0`, `serialNumbers.length === qtyAccepted` is required (`422 UNPROCESSABLE_ENTITY` otherwise).
   - If `variant.requiresSerial === false`, `serialNumbers` must be empty (`422 UNPROCESSABLE_ENTITY` if provided).
 
 ### 2.2 Models & Composite Foreign Keys
 - **`PurchaseOrder`:** `id`, `tenantId`, `locationId`, `poNumber`, `supplierName`, `reference?`, `status`, `createdById`, `createdAt`, `updatedAt`.
-  - Composite FK `(tenantId, locationId)` → `Location(tenantId, id)`.
+  - Composite FK: `(tenantId, locationId)` → `Location(tenantId, id)`.
   - Unique: `@@unique([tenantId, poNumber])`, `@@unique([tenantId, id])`, `@@unique([id, locationId])`.
 - **`PurchaseOrderLine`:** `id`, `purchaseOrderId`, `tenantId`, `variantId`, `qtyOrdered` (`CHECK > 0`), `notes?`.
-  - Composite FK `(tenantId, variantId)` → `Variant(tenantId, id)`.
-  - Unique: `@@unique([purchaseOrderId, variantId])`, `@@unique([purchaseOrderId, id])`, `@@unique([id, variantId])`.
+  - Composite FKs: `(tenantId, purchaseOrderId)` → `PurchaseOrder(tenantId, id)` (`onDelete: Restrict`), `(tenantId, variantId)` → `Variant(tenantId, id)`.
+  - Unique: `@@unique([purchaseOrderId, variantId])`, `@@unique([tenantId, purchaseOrderId, id])`, `@@unique([tenantId, id, variantId])`.
   - **Derived Received Quantity:** No mutable `qtyReceived` column exists. Received quantity is always `SUM(GoodsReceiptLine.qtyAccepted)` across `GoodsReceipt` records with `status = 'APPROVED'`.
 - **`GoodsReceipt`:** `id`, `tenantId`, `purchaseOrderId`, `locationId`, `status` (`@default(DRAFT)`), `idempotencyKey?` (`@@unique([tenantId, idempotencyKey])`), `receivedById`, `receivedAt`, `submittedAt?`, `approvedById?`, `approvedAt?`, `rejectedById?`, `rejectedAt?`, `rejectionReason?`.
   - Composite FKs: `(tenantId, purchaseOrderId)` → `PurchaseOrder(tenantId, id)`, `(purchaseOrderId, locationId)` → `PurchaseOrder(id, locationId)`, `(tenantId, locationId)` → `Location(tenantId, id)`.
+  - Unique: `@@unique([tenantId, idempotencyKey])`, `@@unique([id, tenantId, purchaseOrderId])`.
   - `CHECK ("approvedById" IS NULL OR "approvedById" <> "receivedById")`.
-- **`GoodsReceiptLine`:** `id`, `receiptId`, `purchaseOrderId`, `purchaseOrderLineId`, `tenantId`, `variantId`, `batchId?`, `qtyAccepted` (`CHECK >= 0`), `qtyRejected` (`CHECK >= 0`), `serialNumbers String[]`.
-  - Composite FKs: `(purchaseOrderId, purchaseOrderLineId)` → `PurchaseOrderLine(purchaseOrderId, id)`, `(purchaseOrderLineId, variantId)` → `PurchaseOrderLine(id, variantId)`, `(tenantId, variantId)` → `Variant(tenantId, id)`, `(tenantId, batchId)` → `Batch(tenantId, id)`, `(batchId, variantId)` → `Batch(id, variantId)`.
+  - `CHECK ("status" <> 'APPROVED' OR ("approvedById" IS NOT NULL AND "approvedAt" IS NOT NULL))`.
+- **`GoodsReceiptLine`:** `id`, `receiptId`, `purchaseOrderId`, `purchaseOrderLineId`, `tenantId`, `variantId`, `batchId?`, `qtyAccepted` (`CHECK >= 0`), `qtyRejected` (`CHECK >= 0`), `serials GoodsReceiptSerial[]`.
+  - Composite FKs: `(receiptId, tenantId, purchaseOrderId)` → `GoodsReceipt(id, tenantId, purchaseOrderId)` (`onDelete: Restrict`), `(tenantId, purchaseOrderId, purchaseOrderLineId)` → `PurchaseOrderLine(tenantId, purchaseOrderId, id)` (`onDelete: Restrict`), `(tenantId, purchaseOrderLineId, variantId)` → `PurchaseOrderLine(tenantId, id, variantId)` (`onDelete: Restrict`), `(tenantId, variantId)` → `Variant(tenantId, id)`, `(tenantId, batchId)` → `Batch(tenantId, id)` (`onDelete: Restrict`), `(batchId, variantId)` → `Batch(id, variantId)` (`onDelete: Restrict`).
+  - Unique: `@@unique([tenantId, id, variantId])`.
   - `CHECK ("qtyAccepted" + "qtyRejected" > 0)`.
+- **`GoodsReceiptSerial`:** `id`, `tenantId`, `receiptLineId`, `variantId`, `serialNumber`, `serialId?`, `createdAt`.
+  - Composite FKs: `(tenantId, receiptLineId, variantId)` → `GoodsReceiptLine(tenantId, id, variantId)` (`onDelete: Restrict`), `(tenantId, variantId)` → `Variant(tenantId, id)`, `(tenantId, serialId)` → `Serial(tenantId, id)` (`onDelete: Restrict`).
+  - Unique: `@@unique([tenantId, serialNumber])` (tenant-scoped uniqueness across staged receipt records), `@@unique([tenantId, serialId])`.
 
 ### 2.3 Relationship with Existing `Serial` Model
-- During `DRAFT` and `SUBMITTED`, `serialNumbers` are stored on `GoodsReceiptLine.serialNumbers` and checked for uniqueness and non-existence in `Serial` for `tenantId`. **No `Serial` rows are created yet.**
-- On `APPROVED`, inside the same `prisma.$transaction` as `recordMovement`, `Serial` rows are created with `{ tenantId, variantId: line.variantId, serialNumber, status: 'IN_STOCK', locationId: receipt.locationId }`.
-- If any `serialNumber` violates `@@unique([tenantId, serialNumber])` (`P2002`), the entire approval transaction rolls back.
+- The existing `Serial` model is reused for all live inventory units (no duplicate `Unit` model). `Serial.locationId` tenant-location FK handling belongs to the separate Serial module and is **excluded** from migration `20261214190500_receiving_models`.
+- During `DRAFT` and `SUBMITTED`, staged serials are stored in `GoodsReceiptSerial` (`serialId = null`), enforcing tenant-scoped uniqueness across staged records (`@@unique([tenantId, serialNumber])`) and checked against existing `Serial` rows for `tenantId`. **Live `Serial` records are created only after receipt approval.**
+- On `APPROVED` (when `qtyAccepted > 0` and staged `GoodsReceiptSerial` rows exist), inside the same `prisma.$transaction` as `recordMovement`:
+  1. Existing `Serial` records for `tenantId` are checked so duplicates are rejected before creation.
+  2. Live `Serial` rows are created with `{ tenantId, variantId: line.variantId, serialNumber, status: 'IN_STOCK', locationId: receipt.locationId }`.
+  3. Each `GoodsReceiptSerial.serialId` is linked to its created `Serial.id` via the tenant-aware `(tenantId, serialId)` relation.
+- Concurrent approvals cannot create duplicate live serials because the `GoodsReceipt` row is locked (`FOR UPDATE`), `Serial` enforces `@@unique([tenantId, serialNumber])` (`P2002` rolls back the entire transaction), and `GoodsReceiptSerial` enforces `@@unique([tenantId, serialNumber])`.
 
 ---
 
 ## 3. Business Rules & Edge Cases
 
-1. **Second-User Approval (`403 FORBIDDEN`):** `approvedById !== receivedById` is enforced in the service (returning `403 FORBIDDEN`) and by PostgreSQL `CHECK` constraint.
-2. **Atomic Approval Transaction:** Locks `PurchaseOrder`, `GoodsReceipt`, and `Variant` rows (sorted order) via `FOR UPDATE`, verifies `status === 'SUBMITTED'` and cumulative non-over-receipt, sets `APPROVED`, creates `Serial` rows, calls `recordMovement(tx, { ..., type: 'RECEIPT', qty: line.qtyAccepted, batchId: line.batchId, reference: receipt.id, idempotencyKey: movementKey(opts, 'receiving', index), actorId: user.id })` via `stock-ledger-bridge`, and updates `PurchaseOrder.status`.
-3. **Partial Receiving & Cumulative Over-Receipt:** `alreadyApprovedQty + line.qtyAccepted <= poLine.qtyOrdered` is checked on creation, submission, and approval (`422 UNPROCESSABLE_ENTITY`).
-4. **All-Rejected Receipt Scenario (`qtyAccepted = 0`, `qtyRejected > 0` on all lines):**
-   - A receipt where all lines have `qtyAccepted = 0` and `qtyRejected > 0` **can be approved** (`status: 'APPROVED'`, recording `approvedById` and `approvedAt`).
-   - **No `Serial` records** and **no `StockMovement` records** are created.
-   - Rejected quantities remain persisted on `GoodsReceiptLine.qtyRejected` for audit.
-   - **Resulting `PurchaseOrder.status`:** Remains `OPEN` if no prior approved receipt accepted units for the PO, or `PARTIALLY_RECEIVED` if an earlier approved receipt already accepted some units (it never becomes `RECEIVED` from rejected units alone).
-   - **Repeated approval & `Idempotency-Key` behavior:** Because `GoodsReceipt.status` transitions `SUBMITTED → APPROVED`, a repeated `POST /approve` fails the state check with **`409 CONFLICT`**. However, because no `StockMovement` row is written when `qtyAccepted === 0`, `StockMovement.idempotencyKey` does not record the key—see Section 5 for the unresolved decision on whether `GoodsReceipt` should also store `approvalIdempotencyKey`.
+1. **Second-User Approval (`403 FORBIDDEN`):** `approvedById !== receivedById` is enforced in the service (returning **HTTP `403 FORBIDDEN`**) and by PostgreSQL `CHECK` constraint.
+2. **Atomic Approval Transaction:** Inside one `prisma.$transaction`, locks `GoodsReceipt` (`FOR UPDATE`), locks referenced `PurchaseOrderLine` rows in deterministic sorted `id` order (`SELECT id FROM "PurchaseOrderLine" ... FOR UPDATE`), locks `Variant` rows in sorted `id` order (`FOR UPDATE`), verifies `status === 'SUBMITTED'` and cumulative non-over-receipt (`alreadyApprovedQty + line.qtyAccepted <= poLine.qtyOrdered`), enforces `Variant.requiresSerial` (every accepted unit has exactly one staged `GoodsReceiptSerial` when `requiresSerial === true`, and zero when `false`), sets `APPROVED` (`approvedById`, `approvedAt`), checks existing `Serial` rows and creates live `Serial` records linked via `GoodsReceiptSerial.serialId`, calls `recordMovement(tx, { ..., type: 'RECEIPT', qty: line.qtyAccepted, batchId: line.batchId, reference: receipt.id, idempotencyKey: movementKey(opts, 'receiving', index), actorId: user.id })` via `stock-ledger-bridge`, and updates `PurchaseOrder.status`.
+3. **Partial Receiving & Cumulative Over-Receipt:** `alreadyApprovedQty + line.qtyAccepted <= poLine.qtyOrdered` is checked on creation, submission, and inside the locked approval transaction (`422 UNPROCESSABLE_ENTITY`).
+4. **All-Lines-Rejected Scenario (`qtyAccepted = 0`, `qtyRejected > 0` on all lines):**
+   - Receipt status becomes **`APPROVED`** (`approvedById` and `approvedAt` are recorded).
+   - `qtyAccepted = 0` on every line; **`qtyRejected` remains recorded** on `GoodsReceiptLine` for audit.
+   - **No `Serial` records** are created and **no `StockMovement`** is created.
+   - **Approval does not imply stock was added:** an all-rejected approval records the verified inspection outcome without adding inventory (`createdSerialCount: 0`, `movementIds: []`).
+   - **Resulting `PurchaseOrder.status`:** Remains **`OPEN`** if no earlier approved quantities exist for the PO (or `PARTIALLY_RECEIVED` if an earlier approved receipt already accepted some units).
+   - **Idempotency & Retries:** The transaction-level `FOR UPDATE` lock on `GoodsReceipt` plus the `status === 'SUBMITTED'` check reliably prevents duplicate execution or duplicate stock movements; repeated approval requests return **`409 CONFLICT`** (or **`409 DUPLICATE_REQUEST`** when `StockMovement.idempotencyKey` rejects a duplicate movement key).
+5. **Idempotency (`409 DUPLICATE_REQUEST` / `409 CONFLICT`):**
+   - `POST /api/receiving/receipts` stores `GoodsReceipt.idempotencyKey` (`@@unique([tenantId, idempotencyKey])`); a repeated key returns **`409 DUPLICATE_REQUEST`**.
+   - `POST /api/receiving/receipts/:id/approve` accepts the optional `Idempotency-Key` HTTP header and passes `movementKey(opts, 'receiving', index)` to `recordMovement` (without a persisted `approvalIdempotencyKey` column on `GoodsReceipt`); the `FOR UPDATE` receipt lock + `SUBMITTED` state check prevents duplicate approvals (`409 CONFLICT`), and a repeated `StockMovement.idempotencyKey` returns **`409 DUPLICATE_REQUEST`**.
 
 ---
 
@@ -180,7 +194,7 @@ This contract follows the existing conventions in `backend/`:
     ]
   }
   ```
-- **Errors:** `400 VALIDATION_ERROR`, `403 FORBIDDEN`, `404 NOT_FOUND`, `409 CONFLICT` (PO `RECEIVED`/`CANCELLED`), `409 DUPLICATE_RECORD` (`idempotencyKey`), `422 UNPROCESSABLE_ENTITY` (over-receipt or `requiresSerial` mismatch).
+- **Errors:** `400 VALIDATION_ERROR`, `403 FORBIDDEN`, `404 NOT_FOUND`, `409 CONFLICT` (PO `RECEIVED`/`CANCELLED`), `409 DUPLICATE_REQUEST` (`Idempotency-Key` repeated), `422 UNPROCESSABLE_ENTITY` (over-receipt or `Variant.requiresSerial` mismatch).
 
 ### 4.4 `GET /api/receiving/receipts/:id`
 - **Roles:** Any authenticated user with `canAccessLocation(req.user!, receipt.locationId)`
@@ -216,8 +230,8 @@ This contract follows the existing conventions in `backend/`:
 - **Errors:** `403 FORBIDDEN`, `404 NOT_FOUND`.
 
 ### 4.5 `DELETE /api/receiving/receipts/:id` *(DRAFT only)*
-- **Roles:** `ADMIN`, `WAREHOUSE_MANAGER`, `PICKER`, `STORE_STAFF` (must pass `canAccessLocation(req.user!, receipt.locationId)`)
-- **Behavior:** Deletes a `DRAFT` receipt (`status === 'DRAFT'`). Refuses `SUBMITTED`, `APPROVED`, or `REJECTED` receipts with `409 CONFLICT`.
+- **Roles:** `ADMIN`, `WAREHOUSE_MANAGER`, `PICKER`, `STORE_STAFF` (`canAccessLocation`)
+- **Behavior:** Deletes a `DRAFT` receipt (`status === 'DRAFT'`). Because `GoodsReceiptLine.receipt` and `GoodsReceiptSerial.receiptLine` use `onDelete: Restrict`, `GoodsReceiptSerial` and `GoodsReceiptLine` records must be explicitly deleted (in that order) before deleting the `GoodsReceipt` within the same database transaction. Refuses `SUBMITTED`, `APPROVED`, or `REJECTED` receipts with `409 CONFLICT`.
 - **Response (`200 OK`):**
   ```json
   { "deleted": true, "id": "gr_101" }
@@ -244,11 +258,17 @@ This contract follows the existing conventions in `backend/`:
 - **Location Check:** `canAccessLocation(req.user!, receipt.locationId)`
 - **Request Body:** Empty (`{}` or no body).
 - **Behavior:** Atomic approval transaction (Section 3.2). Self-approval (`req.user.id === receipt.receivedById`) returns **`403 FORBIDDEN`**.
-- **Response (`200 OK`):**
+- **Response (`200 OK` — standard approval):**
   ```json
   {
     "id": "gr_101",
+    "tenantId": "ten_zenmark",
+    "purchaseOrderId": "po_123",
+    "locationId": "loc_wh_lko",
     "status": "APPROVED",
+    "receivedById": "usr_staff_1",
+    "receivedAt": "2026-12-10T11:00:00.000Z",
+    "submittedAt": "2026-12-10T11:05:00.000Z",
     "approvedById": "usr_mgr_1",
     "approvedAt": "2026-12-10T11:10:00.000Z",
     "purchaseOrderStatus": "PARTIALLY_RECEIVED",
@@ -256,8 +276,34 @@ This contract follows the existing conventions in `backend/`:
     "movementIds": ["mov_901"]
   }
   ```
-  *(For an all-rejected receipt where `qtyAccepted = 0`, `createdSerialCount` is `0` and `movementIds` is `[]`.)*
-- **Errors:** `403 FORBIDDEN` (role, location, or self-approval), `404 NOT_FOUND`, `409 CONFLICT` (not `SUBMITTED`), `409 DUPLICATE_RECORD` / `409 DUPLICATE_REQUEST`, `422 UNPROCESSABLE_ENTITY` (over-receipt).
+- **Response (`200 OK` — all-rejected receipt, `qtyAccepted = 0`):**
+  ```json
+  {
+    "id": "gr_102",
+    "tenantId": "ten_zenmark",
+    "purchaseOrderId": "po_123",
+    "locationId": "loc_wh_lko",
+    "status": "APPROVED",
+    "receivedById": "usr_staff_1",
+    "receivedAt": "2026-12-10T11:20:00.000Z",
+    "submittedAt": "2026-12-10T11:22:00.000Z",
+    "approvedById": "usr_mgr_1",
+    "approvedAt": "2026-12-10T11:25:00.000Z",
+    "purchaseOrderStatus": "OPEN",
+    "createdSerialCount": 0,
+    "movementIds": []
+  }
+  ```
+- **Error Examples:**
+  - `403 FORBIDDEN` (self-approval):
+    ```json
+    { "error": { "code": "FORBIDDEN", "message": "Approver must be different from the receiver", "details": null } }
+    ```
+  - `409 DUPLICATE_REQUEST` (repeated `Idempotency-Key` when a duplicate `StockMovement.idempotencyKey` is detected for an accepted quantity `qtyAccepted > 0`; for an all-rejected receipt with `qtyAccepted = 0`, a retry returns `409 CONFLICT` through the `SUBMITTED` state check):
+    ```json
+    { "error": { "code": "DUPLICATE_REQUEST", "message": "A request with this Idempotency-Key has already been processed", "details": null } }
+    ```
+- **Errors:** `403 FORBIDDEN` (role, location, or self-approval), `404 NOT_FOUND`, `409 CONFLICT` (not `SUBMITTED`), `409 DUPLICATE_REQUEST`, `422 UNPROCESSABLE_ENTITY` (over-receipt).
 
 ### 4.8 `POST /api/receiving/receipts/:id/reject`
 - **Roles:** `ADMIN`, `WAREHOUSE_MANAGER`
@@ -270,17 +316,26 @@ This contract follows the existing conventions in `backend/`:
   ```json
   {
     "id": "gr_101",
+    "tenantId": "ten_zenmark",
+    "purchaseOrderId": "po_123",
+    "locationId": "loc_wh_lko",
     "status": "REJECTED",
+    "receivedById": "usr_staff_1",
+    "receivedAt": "2026-12-10T11:00:00.000Z",
+    "submittedAt": "2026-12-10T11:05:00.000Z",
     "rejectedById": "usr_mgr_1",
     "rejectedAt": "2026-12-10T11:12:00.000Z",
     "rejectionReason": "Damaged outer packaging; wrong batch"
   }
   ```
+- **Error Example (`409 CONFLICT`):**
+  ```json
+  { "error": { "code": "CONFLICT", "message": "Receipt must be SUBMITTED before it can be rejected", "details": null } }
+  ```
 - **Errors:** `400 VALIDATION_ERROR`, `403 FORBIDDEN`, `404 NOT_FOUND`, `409 CONFLICT` (not `SUBMITTED`).
 
 ---
 
-## 5. Remaining Unresolved Decisions
+## 5. Remaining Open Decisions
 
-1. **`Idempotency-Key` on All-Rejected Approvals:** When `qtyAccepted = 0` on all lines, no `StockMovement` is created to persist `Idempotency-Key`. Should `GoodsReceipt` add an optional `approvalIdempotencyKey` (`@@unique([tenantId, approvalIdempotencyKey])`) so retries return `409 DUPLICATE_RECORD` instead of `409 CONFLICT`?
-2. **Demo / Faulty Units (`Serial.condition`):** Q2 in `design-document.md` remains open; accepted serials currently default to `SerialStatus.IN_STOCK`.
+1. **Demo / Faulty Units (`Serial.condition`):** Q2 in `design-document.md` remains open; accepted serials currently default to `SerialStatus.IN_STOCK`.
