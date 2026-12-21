@@ -65,6 +65,16 @@ export function canAccessLocation(user: AuthUser, locationId: string): boolean {
   );
 }
 
+/**
+ * True when the user holds one of the allowed roles at this location, or company-wide (locationId null).
+ * Unlike requireRole, a role held at another location does not count.
+ */
+export function hasRoleAtLocation(user: AuthUser, locationId: string, allowed: Role[]): boolean {
+  return user.roles.some(
+    (r) => allowed.includes(r.role) && (r.locationId === null || r.locationId === locationId),
+  );
+}
+
 /** Platform super admin only (creates companies and stores across the platform). */
 export function requirePlatformAdmin(req: Request, _res: Response, next: NextFunction) {
   if (!req.user?.isPlatformAdmin) return next(forbidden('Only a platform administrator can do this'));
