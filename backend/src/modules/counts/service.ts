@@ -2,25 +2,32 @@
 // Cycle count: records actual quantities, compares them with the system and requires manager approval
 // before any stock adjustment is created.
 import { prisma } from '../../config/prisma.js';
-import { type AuthUser, canAccessLocation } from '../../middleware/auth.js';
+import { type AuthUser, hasRoleAtLocation, type Role } from '../../middleware/auth.js';
 import { conflict, forbidden, notFound, unprocessable } from '../../utils/errors.js';
 import { onHand, recordMovement } from '../stock-ledger-bridge/index.js';
 import { movementKey, type IdempotencyOptions } from '../../utils/idempotency.js';
 import { computeVariance, initialVarianceStatus } from './variance.js';
 
-/** Loads a count of the user's company and checks the user may work at its location. */
-async function getCountForUser(user: AuthUser, countId: string) {
-  const count = await prisma.stockCount.findFirst({ where: { id: countId, tenantId: user.tenantId } });
-  if (!count) throw notFound('Count');
-  if (!canAccessLocation(user, count.locationId)) throw forbidden('No access to this location');
-  return count;
+// Roles that may count, and roles that may also decide variances and close. The role must be held
+// at the count's own location (or company-wide), not just somewhere else in the company.
+const COUNTING_ROLES: Role[] = ['ADMIN', 'WAREHOUSE_MANAGER', 'PICKER'];
+const MANAGING_ROLES: Role[] = ['ADMIN', 'WAREHOUSE_MANAGER'];
+
+type Tx = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
+
+/**
+ * Locks the count row for the rest of the transaction. Every operation that changes a count's status
+ * or its lines takes this lock first, so submit, close and line changes run one at a time.
+ */
+async function lockCount(tx: Tx, countId: string) {
+  await tx.$queryRaw`SELECT id FROM "StockCount" WHERE id = ${countId} FOR UPDATE`;
 }
 
 export function createCount(user: AuthUser, locationId: string) {
   return prisma.$transaction(async (tx) => {
     const location = await tx.location.findFirst({ where: { id: locationId, tenantId: user.tenantId } });
     if (!location) throw notFound('Location');
-    if (!canAccessLocation(user, locationId)) throw forbidden('No access to this location');
+    if (!hasRoleAtLocation(user, locationId, COUNTING_ROLES)) throw forbidden('No access to this location');
     return tx.stockCount.create({ data: { tenantId: user.tenantId, locationId } });
   });
 }
@@ -38,10 +45,11 @@ export function recordCountLine(
     throw unprocessable('Counted quantity must be a whole number, zero or greater');
   }
   return prisma.$transaction(async (tx) => {
+    await lockCount(tx, countId);
     const count = await tx.stockCount.findFirst({ where: { id: countId, tenantId: user.tenantId } });
     if (!count) throw notFound('Count');
+    if (!hasRoleAtLocation(user, count.locationId, COUNTING_ROLES)) throw forbidden('No access to this location');
     if (count.status !== 'OPEN') throw conflict('Count is not open');
-    if (!canAccessLocation(user, count.locationId)) throw forbidden('No access to this location');
 
     const variant = await tx.variant.findFirst({ where: { id: input.variantId, tenantId: user.tenantId } });
     if (!variant) throw notFound('Variant');
@@ -69,13 +77,19 @@ export function recordCountLine(
   });
 }
 
-export async function submitCount(user: AuthUser, countId: string) {
-  const count = await getCountForUser(user, countId);
-  if (count.status !== 'OPEN') throw conflict('Count has already been submitted');
-  return prisma.stockCount.update({
-    where: { id: count.id },
-    data: { status: 'SUBMITTED', submittedById: user.id, submittedAt: new Date() },
-    include: { lines: true },
+/** Submits an OPEN count. Locked and re-read, so two simultaneous submits cannot both succeed. */
+export function submitCount(user: AuthUser, countId: string) {
+  return prisma.$transaction(async (tx) => {
+    await lockCount(tx, countId);
+    const count = await tx.stockCount.findFirst({ where: { id: countId, tenantId: user.tenantId } });
+    if (!count) throw notFound('Count');
+    if (!hasRoleAtLocation(user, count.locationId, COUNTING_ROLES)) throw forbidden('No access to this location');
+    if (count.status !== 'OPEN') throw conflict('Count has already been submitted');
+    return tx.stockCount.update({
+      where: { id: count.id },
+      data: { status: 'SUBMITTED', submittedById: user.id, submittedAt: new Date() },
+      include: { lines: true },
+    });
   });
 }
 
@@ -91,9 +105,11 @@ export function decideVariance(
   opts?: IdempotencyOptions,
 ) {
   return prisma.$transaction(async (tx) => {
+    // Count first, then line: the same order as submit and close, so there is no deadlock.
+    await lockCount(tx, countId);
     const count = await tx.stockCount.findFirst({ where: { id: countId, tenantId: user.tenantId } });
     if (!count) throw notFound('Count');
-    if (!canAccessLocation(user, count.locationId)) throw forbidden('No access to this location');
+    if (!hasRoleAtLocation(user, count.locationId, MANAGING_ROLES)) throw forbidden('No access to this location');
     if (count.status !== 'SUBMITTED') throw conflict('Count must be submitted before variances can be decided');
 
     // Locks the line: two simultaneous decisions must not both see PENDING and adjust stock twice.
@@ -122,10 +138,16 @@ export function decideVariance(
   });
 }
 
-export async function closeCount(user: AuthUser, countId: string) {
-  const count = await getCountForUser(user, countId);
-  if (count.status !== 'SUBMITTED') throw conflict('Only a submitted count can be closed');
-  const pending = await prisma.countLine.count({ where: { countId, varianceStatus: 'PENDING' } });
-  if (pending > 0) throw conflict(`There are ${pending} variance(s) pending approval`);
-  return prisma.stockCount.update({ where: { id: count.id }, data: { status: 'CLOSED' } });
+/** Closes a SUBMITTED count once no variance is pending. Locked, so it cannot race with a decision. */
+export function closeCount(user: AuthUser, countId: string) {
+  return prisma.$transaction(async (tx) => {
+    await lockCount(tx, countId);
+    const count = await tx.stockCount.findFirst({ where: { id: countId, tenantId: user.tenantId } });
+    if (!count) throw notFound('Count');
+    if (!hasRoleAtLocation(user, count.locationId, MANAGING_ROLES)) throw forbidden('No access to this location');
+    if (count.status !== 'SUBMITTED') throw conflict('Only a submitted count can be closed');
+    const pending = await tx.countLine.count({ where: { countId, varianceStatus: 'PENDING' } });
+    if (pending > 0) throw conflict(`There are ${pending} variance(s) pending approval`);
+    return tx.stockCount.update({ where: { id: count.id }, data: { status: 'CLOSED' } });
+  });
 }
