@@ -85,6 +85,13 @@ enum GoodsReceiptStatus {
   REJECTED
 }
 
+enum ImportJobStatus {
+  QUEUED
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
 // Retailer / tenant
 model Tenant {
   id            String          @id @default(cuid())
@@ -105,6 +112,7 @@ model Tenant {
   goodsReceipts      GoodsReceipt[]
   receiptLines       GoodsReceiptLine[]
   goodsReceiptSerials GoodsReceiptSerial[]
+  importJobs         ImportJob[]
 }
 
 model Location {
@@ -159,7 +167,9 @@ model User {
   receiptsReceived      GoodsReceipt[]      @relation("Receipt_ReceivedBy")
   receiptsApproved      GoodsReceipt[]      @relation("Receipt_ApprovedBy")
   receiptsRejected      GoodsReceipt[]      @relation("Receipt_RejectedBy")
+  importJobsUploaded    ImportJob[]         @relation("ImportJob_UploadedBy")
 
+  @@unique([tenantId, id])
   @@index([tenantId])
 }
 
@@ -523,4 +533,55 @@ model GoodsReceiptSerial {
   @@unique([tenantId, serialId, variantId])
   @@index([receiptLineId])
   @@index([tenantId, receiptLineId])
+}
+
+model ImportJob {
+  id                    String          @id @default(cuid())
+  tenantId              String
+  tenant                Tenant          @relation(fields: [tenantId], references: [id])
+  uploadedById          String
+  uploadedBy            User            @relation("ImportJob_UploadedBy", fields: [tenantId, uploadedById], references: [tenantId, id], onDelete: Restrict)
+  fileHash              String
+  originalFilename      String
+  status                ImportJobStatus @default(QUEUED)
+  attempts              Int             @default(0)
+
+  dispatchGeneration    Int             @default(1)
+  dispatchedAt          DateTime?
+  dispatchAttempts      Int             @default(0)
+  lastDispatchError     String?
+
+  workerId              String?
+  leaseToken            String?
+  heartbeatAt           DateTime?
+  leaseExpiresAt        DateTime?
+
+  reimportOfJobId       String?
+  reimportOfJob         ImportJob?      @relation("ImportJob_Reimport", fields: [tenantId, reimportOfJobId], references: [tenantId, id], onDelete: Restrict, onUpdate: Cascade)
+  reimports             ImportJob[]     @relation("ImportJob_Reimport")
+
+  workbookData          Bytes?
+  locationMap           Json
+
+  reportVersion         Int             @default(1)
+  totalRows             Int             @default(0)
+  loadedCount           Int             @default(0)
+  correctedCount        Int             @default(0)
+  leftOutCount          Int             @default(0)
+  unprocessedCount      Int             @default(0)
+  movementsCreatedCount Int             @default(0)
+  movementsSkippedCount Int             @default(0)
+  errorSummary          String?
+  reportRows            Json?
+
+  createdAt             DateTime        @default(now())
+  startedAt             DateTime?
+  completedAt           DateTime?
+  updatedAt             DateTime        @default(now()) @updatedAt
+
+  @@unique([tenantId, id])
+  @@index([tenantId, status])
+  @@index([tenantId, fileHash])
+  @@index([status, dispatchedAt])
+  @@index([status, leaseExpiresAt])
 }

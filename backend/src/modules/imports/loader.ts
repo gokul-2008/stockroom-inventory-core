@@ -30,6 +30,10 @@ export interface RowImportResult {
   reason: string;
   /** Cumulative committed StockMovement count for this row (including exact-match movements skipped on retry). */
   movementsCreated: number;
+  /** Movements newly inserted by this job run. */
+  movementsNewlyCreated?: number;
+  /** Exact-match movements skipped idempotently because they were already committed. */
+  movementsSkippedExisting?: number;
   originalModel: string;
   originalBrand: string;
 }
@@ -81,6 +85,8 @@ export interface ImportJobResult {
   correctedCount: number;
   leftOutCount: number;
   unprocessedCount: number;
+  movementsCreatedCount?: number;
+  movementsSkippedCount?: number;
   rows: RowImportResult[];
   error?: string;
 }
@@ -89,8 +95,9 @@ export class ImportExecutionError extends Error {
   constructor(
     message: string,
     public readonly partialResult: ImportJobResult,
+    cause?: unknown,
   ) {
-    super(message);
+    super(message, { cause });
     this.name = 'ImportExecutionError';
   }
 }
@@ -121,6 +128,14 @@ export interface LedgerBridgePort {
   recordMovements?: (tx: Tx, inputs: MovementInput[]) => Promise<unknown>;
 }
 
+export interface ChunkCommitContext {
+  chunkIndex: number;
+  totalChunks: number;
+  rows: RowImportResult[];
+  newlyCreatedCount: number;
+  skippedExistingCount: number;
+}
+
 export interface ImportExecutionDeps {
   dedupStore: ImportDeduplicationStore;
   ledger: LedgerBridgePort;
@@ -133,6 +148,8 @@ export interface ImportExecutionDeps {
     tenantId: string,
     idempotencyKeys: string[],
   ) => Promise<ExistingMovementRecord[]>;
+  beforeChunkInTx?: (tx: Tx, chunkIndex: number) => Promise<void>;
+  onChunkCommitted?: (tx: Tx, ctx: ChunkCommitContext) => Promise<void>;
   chunking?: ChunkingOptions;
 }
 
@@ -291,7 +308,11 @@ async function resolveVariantIdsOnce(
     const key = variantLookupKey(brand, action.row.normalized.model);
 
     if (preloadedMap) {
-      resolvedByRow.set(action.row.rowNumber, preloadedMap.get(key) ?? null);
+      const matched =
+        preloadedMap.get(key) ??
+        preloadedMap.get(variantLookupKey('', action.row.normalized.model)) ??
+        null;
+      resolvedByRow.set(action.row.rowNumber, matched);
       continue;
     }
 
@@ -423,12 +444,18 @@ export async function executeImportJob(
   let loadedCount = 0;
   let correctedCount = 0;
   let leftOutCount = 0;
+  let movementsCreatedCount = 0;
+  let movementsSkippedCount = 0;
 
   for (let chunkIndex = 0; chunkIndex < chunks.length; chunkIndex += 1) {
     const chunk = chunks[chunkIndex];
 
     try {
       const chunkResults = await deps.runInTransaction(async (tx) => {
+        if (deps.beforeChunkInTx) {
+          await deps.beforeChunkInTx(tx, chunkIndex);
+        }
+
         const candidateInputs: Array<{ rowNumber: number; input: MovementInput }> = [];
         const localRows: RowImportResult[] = [];
 
@@ -535,17 +562,46 @@ export async function executeImportJob(
           }
         }
 
-        // movementsCreated reflects cumulative committed movements for each row
-        // (including exact-match movements already committed and skipped on retry).
-        return localRows;
+        const finalChunkRows = localRows.map((row) => {
+          const skipped = skippedByRow.get(row.rowNumber) ?? 0;
+          const newlyCreated = Math.max(0, row.movementsCreated - skipped);
+          // movementsCreated reflects cumulative committed movements for each row
+          // (including exact-match movements already committed and skipped on retry).
+          return {
+            ...row,
+            movementsNewlyCreated: newlyCreated,
+            movementsSkippedExisting: skipped,
+          };
+        });
+
+        const newlyCreatedCount = movementsToInsert.length;
+        const skippedExistingCount = candidateInputs.length - movementsToInsert.length;
+
+        if (deps.onChunkCommitted) {
+          await deps.onChunkCommitted(tx, {
+            chunkIndex,
+            totalChunks: chunks.length,
+            rows: finalChunkRows,
+            newlyCreatedCount,
+            skippedExistingCount,
+          });
+        }
+
+        return {
+          rows: finalChunkRows,
+          newlyCreatedCount,
+          skippedExistingCount,
+        };
       }, txOptions);
 
-      for (const r of chunkResults) {
+      for (const r of chunkResults.rows) {
         if (r.outcome === 'LOADED') loadedCount += 1;
         else if (r.outcome === 'CORRECTED') correctedCount += 1;
         else leftOutCount += 1;
         rowResults.push(r);
       }
+      movementsCreatedCount += chunkResults.newlyCreatedCount;
+      movementsSkippedCount += chunkResults.skippedExistingCount;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       const remainingActions = chunks.slice(chunkIndex).flat();
@@ -557,7 +613,7 @@ export async function executeImportJob(
         remainingActions,
         message,
       );
-      throw new ImportExecutionError(message, partialResult);
+      throw new ImportExecutionError(message, partialResult, err);
     }
   }
 
@@ -575,6 +631,8 @@ export async function executeImportJob(
     correctedCount,
     leftOutCount,
     unprocessedCount: 0,
+    movementsCreatedCount,
+    movementsSkippedCount,
     rows: rowResults,
   };
 }
