@@ -19,8 +19,8 @@ type Tx = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
  * Locks the count row for the rest of the transaction. Every operation that changes a count's status
  * or its lines takes this lock first, so submit, close and line changes run one at a time.
  */
-async function lockCount(tx: Tx, countId: string) {
-  await tx.$queryRaw`SELECT id FROM "StockCount" WHERE id = ${countId} FOR UPDATE`;
+async function lockCount(tx: Tx, tenantId: string, countId: string) {
+  await tx.$queryRaw`SELECT id FROM "StockCount" WHERE id = ${countId} AND "tenantId" = ${tenantId} FOR UPDATE`;
 }
 
 export function createCount(user: AuthUser, locationId: string) {
@@ -45,7 +45,7 @@ export function recordCountLine(
     throw unprocessable('Counted quantity must be a whole number, zero or greater');
   }
   return prisma.$transaction(async (tx) => {
-    await lockCount(tx, countId);
+    await lockCount(tx, user.tenantId, countId);
     const count = await tx.stockCount.findFirst({ where: { id: countId, tenantId: user.tenantId } });
     if (!count) throw notFound('Count');
     if (!hasRoleAtLocation(user, count.locationId, COUNTING_ROLES)) throw forbidden('No access to this location');
@@ -80,7 +80,7 @@ export function recordCountLine(
 /** Submits an OPEN count. Locked and re-read, so two simultaneous submits cannot both succeed. */
 export function submitCount(user: AuthUser, countId: string) {
   return prisma.$transaction(async (tx) => {
-    await lockCount(tx, countId);
+    await lockCount(tx, user.tenantId, countId);
     const count = await tx.stockCount.findFirst({ where: { id: countId, tenantId: user.tenantId } });
     if (!count) throw notFound('Count');
     if (!hasRoleAtLocation(user, count.locationId, COUNTING_ROLES)) throw forbidden('No access to this location');
@@ -106,7 +106,7 @@ export function decideVariance(
 ) {
   return prisma.$transaction(async (tx) => {
     // Count first, then line: the same order as submit and close, so there is no deadlock.
-    await lockCount(tx, countId);
+    await lockCount(tx, user.tenantId, countId);
     const count = await tx.stockCount.findFirst({ where: { id: countId, tenantId: user.tenantId } });
     if (!count) throw notFound('Count');
     if (!hasRoleAtLocation(user, count.locationId, MANAGING_ROLES)) throw forbidden('No access to this location');
@@ -141,7 +141,7 @@ export function decideVariance(
 /** Closes a SUBMITTED count once no variance is pending. Locked, so it cannot race with a decision. */
 export function closeCount(user: AuthUser, countId: string) {
   return prisma.$transaction(async (tx) => {
-    await lockCount(tx, countId);
+    await lockCount(tx, user.tenantId, countId);
     const count = await tx.stockCount.findFirst({ where: { id: countId, tenantId: user.tenantId } });
     if (!count) throw notFound('Count');
     if (!hasRoleAtLocation(user, count.locationId, MANAGING_ROLES)) throw forbidden('No access to this location');
