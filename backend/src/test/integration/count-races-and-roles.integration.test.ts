@@ -74,7 +74,7 @@ describe('access for users with several roles (PR #15 concern 2)', () => {
     await api.call('POST', `/api/counts/${countId}/submit`, { userId: c.adminId });
     const mixed = await userWithRoles(c, [
       { role: 'WAREHOUSE_MANAGER', locationId: c.warehouseId },
-      { role: 'PICKER', locationId: null },
+      { role: 'PICKER', locationId: c.storeId },
     ]);
 
     const res = await api.call('POST', `/api/counts/${countId}/lines/${lineId}/decision`, {
