@@ -103,7 +103,7 @@ Routes that change stock accept an optional `Idempotency-Key` header (8 to 100 c
 | Method | Route | Roles | Description |
 |---|---|---|---|
 | GET | `/api/organisation/locations` | any | List locations of the company |
-| POST | `/api/organisation/locations` | ADMIN | Create a warehouse, store, bin or service centre (a bin needs a parent warehouse) |
+| POST | `/api/organisation/locations` | ADMIN | Create a warehouse, store, bin or service centre. A parent must belong to the same company; a bin needs a parent warehouse |
 | GET | `/api/organisation/users` | ADMIN, WAREHOUSE_MANAGER | List staff with their roles |
 | POST | `/api/organisation/users` | ADMIN | Create a user |
 | POST | `/api/organisation/users/:id/roles` | ADMIN | Grant a role, company-wide or limited to one location. The same role twice returns 409 |
@@ -119,7 +119,7 @@ Routes that change stock accept an optional `Idempotency-Key` header (8 to 100 c
 | PATCH | `/api/items/products/:id` | ADMIN, WAREHOUSE_MANAGER | Update a product, including `countryOfOrigin` |
 | POST | `/api/items/products/:id/variants` | ADMIN, WAREHOUSE_MANAGER | Add a variant |
 | GET | `/api/items/variants/by-barcode/:barcode` | any | Find a variant by barcode |
-| POST | `/api/items/variants/:id/serials` | ADMIN, WAREHOUSE_MANAGER | Register serials/IMEI (unique per company) |
+| POST | `/api/items/variants/:id/serials` | ADMIN, WAREHOUSE_MANAGER | Register serials/IMEI (unique per company) `{ serialNumbers, locationId? }`. With `locationId` the devices can be dispatched at once; without it they wait for a receipt to place them |
 | POST | `/api/items/batches` | ADMIN, WAREHOUSE_MANAGER | Create a batch `{ variantId, batchNumber, expiresAt?, receivedAt?, countryOfOrigin? }` |
 | GET | `/api/items/batches?variantId=` | any | List batches, earliest expiry first (FEFO order), batches without expiry last |
 | GET | `/api/items/batches/:id` | any | Batch details |
@@ -177,11 +177,14 @@ history with who made it and when.
 - **Immutable ledger.** Database triggers block `UPDATE`, `DELETE` and `TRUNCATE` on `StockMovement`.
 - **Transfers:** dispatch creates `TRANSFER_OUT` at the source; receipt creates `TRANSFER_IN` at the destination.
   An illegal transition (receiving twice, going back a state) returns 409. Receiving only accepts the dispatched
-  quantities; any discrepancy must be handled through a count.
+  quantities; any discrepancy must be handled through a count. A serial listed more than once in one dispatch
+  returns 422.
 - **Concurrency:** dispatch locks the `Variant` rows (`SELECT ... FOR UPDATE`) before checking stock; receipt locks
-  the `Transfer` row; manual service order changes lock the order row.
+  the `Transfer` row; a variance decision locks the count line, so simultaneous approvals adjust stock once;
+  manual service order changes lock the order row.
 - **Counts:** the expected quantity is the balance at the time the line is recorded. Zero variance is approved
   automatically; other variances stay `PENDING` until a manager decides. Approval creates an `ADJUSTMENT`.
+  Submitting, deciding and closing require access to the count's location.
 - **Service centre:** repair statuses are written in the same transaction as the stock movement, so the two never disagree.
 - **Company isolation:** every query filters by the company of the authenticated user. Records of another company answer 404.
 

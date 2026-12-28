@@ -1,0 +1,45 @@
+{
+  "name": "stockroom-frontend",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port=3000 --host=0.0.0.0",
+    "build": "vite build",
+    "preview": "vite preview",
+    "clean": "rm -rf dist server.js",
+    "lint": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@google/genai": "^2.4.0",
+    "@hookform/resolvers": "^7.0.12",
+    "@tailwindcss/vite": "^4.3.3",
+    "@tanstack/react-query": "^5.108.6",
+    "@vitejs/plugin-react": "^4.2.1",
+    "axios": "^1.6.8",
+    "dotenv": "^16.4.5",
+    "lucide-react": "^0.344.0",
+    "motion": "^11.0.8",
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0",
+    "react-hook-form": "^7.51.0",
+    "react-router-dom": "^7.18.7",
+    "recharts": "^2.12.3",
+    "socket.io-client": "^4.7.4",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.24",
+    "@types/react": "^18.2.58",
+    "@types/react-dom": "^18.2.19",
+    "autoprefixer": "^10.4.18",
+    "postcss": "^8.4.35",
+    "tailwindcss": "^4.3.3",
+    "typescript": "^5.3.3",
+    "vite": "^8.4.2"
+  },
+  "overrides": {
+    "ws": "^8.23.0"
+  }
+}

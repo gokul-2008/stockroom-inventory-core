@@ -41,6 +41,12 @@ export async function dispatchTransfer(
   if (!canAccessLocation(user, input.fromLocationId)) {
     throw forbidden('No access to the source location');
   }
+  // One physical device can leave only once: a serial repeated in the request would move stock twice.
+  const allSerials = input.lines.flatMap((l) => l.serialNumbers ?? []);
+  const repeated = [...new Set(allSerials.filter((s, i) => allSerials.indexOf(s) !== i))];
+  if (repeated.length) {
+    throw unprocessable(`Serial listed more than once: ${repeated.join(', ')}`);
+  }
 
   return prisma.$transaction(async (tx) => {
     const [from, to] = await Promise.all([
