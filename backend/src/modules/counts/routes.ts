@@ -6,7 +6,7 @@ import { validationError } from '../../utils/errors.js';
 import { idempotencyFrom } from '../../utils/idempotency.js';
 import { param } from '../../utils/params.js';
 import { approvalSchema, needsNote, NOTE_MESSAGE, reasonFields } from './reason.js';
-import { approveCount, closeCount, createCount, decideVariance, recordCountLine, submitCount } from './service.js';
+import { approveCount, closeCount, createCount, decideVariance, listSubmittedCounts, recordCountLine, submitCount } from './service.js';
 
 export const countsRouter = Router();
 
@@ -20,6 +20,10 @@ const decisionSchema = z.discriminatedUnion('decision', [
   z.object({ decision: z.literal('APPROVED'), ...reasonFields }),
   z.object({ decision: z.literal('REJECTED') }),
 ]);
+
+countsRouter.get('/', requireRole('ADMIN', 'WAREHOUSE_MANAGER'), async (req, res) => {
+  res.json(await listSubmittedCounts(req.user!.tenantId));
+});
 
 countsRouter.post('/', requireRole('ADMIN', 'WAREHOUSE_MANAGER', 'PICKER'), async (req, res) => {
   const parsed = createSchema.safeParse(req.body);

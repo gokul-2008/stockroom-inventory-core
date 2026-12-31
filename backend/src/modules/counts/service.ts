@@ -259,3 +259,12 @@ export function closeCount(user: AuthUser, countId: string) {
     return tx.stockCount.update({ where: { id: count.id }, data: { status: 'CLOSED' } });
   });
 }
+
+/** Submitted counts with their differences, for the people who approve them. */
+export function listSubmittedCounts(tenantId: string) {
+  return prisma.stockCount.findMany({
+    where: { tenantId, status: 'SUBMITTED' },
+    include: { location: true, lines: { include: { variant: { include: { product: true } } } } },
+    orderBy: { submittedAt: 'desc' },
+  });
+}

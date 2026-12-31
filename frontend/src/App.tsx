@@ -15,6 +15,7 @@ const ProductsPage = React.lazy(() => import('./pages/Products/ProductsPage').th
 const ReceivingPage = React.lazy(() => import('./pages/Receiving/ReceivingPage').then(m => ({ default: m.ReceivingPage })));
 const TransfersPage = React.lazy(() => import('./pages/Transfers/TransfersPage').then(m => ({ default: m.TransfersPage })));
 const StockCountsPage = React.lazy(() => import('./pages/StockCounts/StockCountsPage').then(m => ({ default: m.StockCountsPage })));
+const StockControlsPage = React.lazy(() => import('./pages/Controls/StockControlsPage').then(m => ({ default: m.StockControlsPage })));
 const ServiceCentrePage = React.lazy(() => import('./pages/ServiceCentre/ServiceCentrePage').then(m => ({ default: m.ServiceCentrePage })));
 const OrganisationsPage = React.lazy(() => import('./pages/Organisations/OrganisationsPage').then(m => ({ default: m.OrganisationsPage })));
 const ImportsPage = React.lazy(() => import('./pages/Imports/ImportsPage').then(m => ({ default: m.ImportsPage })));
@@ -142,6 +143,14 @@ const AuthenticatedRoutes: React.FC = () => {
             element={
               <RoleProtectedRoute>
                 <StockCountsPage />
+              </RoleProtectedRoute>
+            }
+          />
+          <Route
+            path="/stock-controls"
+            element={
+              <RoleProtectedRoute>
+                <StockControlsPage />
               </RoleProtectedRoute>
             }
           />

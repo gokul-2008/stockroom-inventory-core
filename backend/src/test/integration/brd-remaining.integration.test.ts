@@ -170,3 +170,19 @@ describe('counting part of a store (R23)', () => {
     expect((await line(cable.variantId)).status).toBe(409);
   });
 });
+
+describe('counts waiting for approval', () => {
+  it('are listed with their differences to managers only', async () => {
+    const c = await createCompany('Count list');
+    const { countId } = await submittedCount(c, 8);
+    const picker = await prisma.user.create({
+      data: { tenantId: c.tenantId, email: `${randomUUID()}@test.local`, name: 'picker' },
+    });
+    await prisma.userRole.create({ data: { userId: picker.id, role: 'PICKER', locationId: c.storeId } });
+
+    const res = await api.call('GET', '/api/counts?status=SUBMITTED', { userId: c.adminId });
+    expect(res.body.map((x: { id: string }) => x.id)).toEqual([countId]);
+    expect(res.body[0].lines[0]).toMatchObject({ variance: -2 });
+    expect((await api.call('GET', '/api/counts?status=SUBMITTED', { userId: picker.id })).status).toBe(403);
+  });
+});
