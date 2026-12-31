@@ -25,7 +25,7 @@ stockV1Router.get('/', async (req, res) => {
   const variantIds = product.variants.map((v) => v.id);
 
   // One snapshot: a receipt between the two queries must not count the same units twice.
-  const [locations, balances, travelling] = await prisma.$transaction(
+  const [locations, balances, travelling, short] = await prisma.$transaction(
     async (tx) => [
       await tx.location.findMany({ where: { tenantId }, orderBy: { name: 'asc' } }),
       await tx.stockMovement.groupBy({
@@ -37,9 +37,19 @@ stockV1Router.get('/', async (req, res) => {
         where: { variantId: { in: variantIds }, transfer: { tenantId, status: 'DISPATCHED' } },
         select: { qtyDispatched: true, transfer: { select: { toLocationId: true } } },
       }),
+      await tx.transferLine.findMany({
+        where: {
+          variantId: { in: variantIds },
+          transfer: { tenantId, shortfallReason: { not: null }, shortfallClosedAt: null },
+        },
+        select: { qtyDispatched: true, qtyReceived: true, transfer: { select: { toLocationId: true } } },
+      }),
     ] as const,
     { isolationLevel: 'RepeatableRead' },
   );
+
+  const missing = (lines: typeof short) =>
+    lines.reduce((sum, line) => sum + line.qtyDispatched - (line.qtyReceived ?? 0), 0);
 
   const sites = locations.map((location) => {
     const variants = balances
@@ -54,9 +64,15 @@ stockV1Router.get('/', async (req, res) => {
       incoming: travelling
         .filter((line) => line.transfer.toLocationId === location.id)
         .reduce((sum, line) => sum + line.qtyDispatched, 0),
+      shortfall: missing(short.filter((line) => line.transfer.toLocationId === location.id)),
       variants,
     };
   });
 
-  res.json({ productId, inTransit: travelling.reduce((sum, line) => sum + line.qtyDispatched, 0), sites });
+  res.json({
+    productId,
+    inTransit: travelling.reduce((sum, line) => sum + line.qtyDispatched, 0),
+    shortfall: missing(short),
+    sites,
+  });
 });

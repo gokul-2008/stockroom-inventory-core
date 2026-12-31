@@ -128,6 +128,7 @@ model User {
 
   dispatchedTransfers  Transfer[]          @relation("DispatchedBy")
   receivedTransfers    Transfer[]          @relation("ReceivedBy")
+  closedShortfalls     Transfer[]          @relation("ShortfallClosedBy")
   countsSubmitted      StockCount[]        @relation("CountSubmittedBy")
   approvedVariances    CountLine[]         @relation("VarianceApprovedBy")
   movements            StockMovement[]
@@ -220,6 +221,12 @@ model Transfer {
   receivedById          String?
   receivedBy            User?          @relation("ReceivedBy", fields: [receivedById], references: [id])
   receivedAt            DateTime?
+  // Units dispatched but not received. Open while there is a reason and no closing date.
+  shortfallReason       String?
+  shortfallNote         String?
+  shortfallClosedById   String?
+  shortfallClosedBy     User?          @relation("ShortfallClosedBy", fields: [shortfallClosedById], references: [id], onDelete: Restrict)
+  shortfallClosedAt     DateTime?
   lines                 TransferLine[]
   serviceOrdersOutbound ServiceOrder[] @relation("ServiceOrderOutbound")
   serviceOrdersReturn   ServiceOrder[] @relation("ServiceOrderReturn")
