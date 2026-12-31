@@ -138,6 +138,43 @@ export function decideVariance(
   });
 }
 
+/**
+ * Approves every pending variance of a SUBMITTED count in one transaction: all adjustments are
+ * written or none is. Locked like decideVariance, so parallel approvals adjust stock only once.
+ */
+export function approveCount(user: AuthUser, countId: string, opts?: IdempotencyOptions) {
+  return prisma.$transaction(async (tx) => {
+    await lockCount(tx, user.tenantId, countId);
+    const count = await tx.stockCount.findFirst({
+      where: { id: countId, tenantId: user.tenantId },
+      include: { lines: { where: { varianceStatus: 'PENDING' }, orderBy: { id: 'asc' } } },
+    });
+    if (!count) throw notFound('Count');
+    if (!hasRoleAtLocation(user, count.locationId, MANAGING_ROLES)) throw forbidden('No access to this location');
+    if (count.status !== 'SUBMITTED') throw conflict('Count must be submitted before it can be approved');
+    if (count.lines.length === 0) throw conflict('There is no variance pending approval');
+
+    for (const [index, line] of count.lines.entries()) {
+      await recordMovement(tx, {
+        tenantId: user.tenantId,
+        variantId: line.variantId,
+        locationId: count.locationId,
+        type: 'ADJUSTMENT',
+        qty: line.variance,
+        reference: count.id,
+        actorId: user.id,
+        idempotencyKey: movementKey(opts, 'ADJUSTMENT', index),
+      });
+      await tx.countLine.update({
+        where: { id: line.id },
+        data: { varianceStatus: 'APPROVED', approvedById: user.id, approvedAt: new Date() },
+      });
+    }
+
+    return tx.stockCount.findUniqueOrThrow({ where: { id: count.id }, include: { lines: true } });
+  });
+}
+
 /** Closes a SUBMITTED count once no variance is pending. Locked, so it cannot race with a decision. */
 export function closeCount(user: AuthUser, countId: string) {
   return prisma.$transaction(async (tx) => {

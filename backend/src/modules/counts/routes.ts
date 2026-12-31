@@ -5,7 +5,7 @@ import { requireRole } from '../../middleware/auth.js';
 import { validationError } from '../../utils/errors.js';
 import { idempotencyFrom } from '../../utils/idempotency.js';
 import { param } from '../../utils/params.js';
-import { closeCount, createCount, decideVariance, recordCountLine, submitCount } from './service.js';
+import { approveCount, closeCount, createCount, decideVariance, recordCountLine, submitCount } from './service.js';
 
 export const countsRouter = Router();
 
@@ -47,6 +47,10 @@ countsRouter.post(
     );
   },
 );
+
+countsRouter.post('/:id/approve', requireRole('ADMIN', 'WAREHOUSE_MANAGER'), async (req, res) => {
+  res.json(await approveCount(req.user!, param(req.params.id), idempotencyFrom(req)));
+});
 
 countsRouter.post('/:id/close', requireRole('ADMIN', 'WAREHOUSE_MANAGER'), async (req, res) => {
   res.json(await closeCount(req.user!, param(req.params.id)));
