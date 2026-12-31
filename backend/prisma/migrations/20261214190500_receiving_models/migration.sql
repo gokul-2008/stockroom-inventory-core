@@ -9,6 +9,7 @@ ALTER TABLE "Variant" ADD COLUMN "requiresSerial" BOOLEAN NOT NULL DEFAULT false
 
 -- CreateIndex
 CREATE UNIQUE INDEX "Location_tenantId_id_key" ON "Location"("tenantId", "id");
+CREATE UNIQUE INDEX "User_tenantId_id_key" ON "User"("tenantId", "id");
 CREATE UNIQUE INDEX "Serial_tenantId_id_key" ON "Serial"("tenantId", "id");
 CREATE UNIQUE INDEX "Serial_tenantId_id_variantId_key" ON "Serial"("tenantId", "id", "variantId");
 
@@ -121,7 +122,7 @@ CREATE INDEX "GoodsReceiptSerial_tenantId_receiptLineId_idx" ON "GoodsReceiptSer
 -- AddForeignKey
 ALTER TABLE "PurchaseOrder" ADD CONSTRAINT "PurchaseOrder_tenantId_fkey" FOREIGN KEY ("tenantId") REFERENCES "Tenant"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 ALTER TABLE "PurchaseOrder" ADD CONSTRAINT "PurchaseOrder_tenantId_locationId_fkey" FOREIGN KEY ("tenantId", "locationId") REFERENCES "Location"("tenantId", "id") ON DELETE RESTRICT ON UPDATE CASCADE;
-ALTER TABLE "PurchaseOrder" ADD CONSTRAINT "PurchaseOrder_createdById_fkey" FOREIGN KEY ("createdById") REFERENCES "User"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+ALTER TABLE "PurchaseOrder" ADD CONSTRAINT "PurchaseOrder_tenantId_createdById_fkey" FOREIGN KEY ("tenantId", "createdById") REFERENCES "User"("tenantId", "id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "PurchaseOrderLine" ADD CONSTRAINT "PurchaseOrderLine_tenantId_fkey" FOREIGN KEY ("tenantId") REFERENCES "Tenant"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
@@ -133,14 +134,14 @@ ALTER TABLE "GoodsReceipt" ADD CONSTRAINT "GoodsReceipt_tenantId_fkey" FOREIGN K
 ALTER TABLE "GoodsReceipt" ADD CONSTRAINT "GoodsReceipt_tenantId_purchaseOrderId_fkey" FOREIGN KEY ("tenantId", "purchaseOrderId") REFERENCES "PurchaseOrder"("tenantId", "id") ON DELETE RESTRICT ON UPDATE CASCADE;
 ALTER TABLE "GoodsReceipt" ADD CONSTRAINT "GoodsReceipt_tenantId_locationId_fkey" FOREIGN KEY ("tenantId", "locationId") REFERENCES "Location"("tenantId", "id") ON DELETE RESTRICT ON UPDATE CASCADE;
 ALTER TABLE "GoodsReceipt" ADD CONSTRAINT "GoodsReceipt_purchaseOrderId_locationId_fkey" FOREIGN KEY ("purchaseOrderId", "locationId") REFERENCES "PurchaseOrder"("id", "locationId") ON DELETE RESTRICT ON UPDATE CASCADE;
-ALTER TABLE "GoodsReceipt" ADD CONSTRAINT "GoodsReceipt_receivedById_fkey" FOREIGN KEY ("receivedById") REFERENCES "User"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
-ALTER TABLE "GoodsReceipt" ADD CONSTRAINT "GoodsReceipt_approvedById_fkey" FOREIGN KEY ("approvedById") REFERENCES "User"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
-ALTER TABLE "GoodsReceipt" ADD CONSTRAINT "GoodsReceipt_rejectedById_fkey" FOREIGN KEY ("rejectedById") REFERENCES "User"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+ALTER TABLE "GoodsReceipt" ADD CONSTRAINT "GoodsReceipt_tenantId_receivedById_fkey" FOREIGN KEY ("tenantId", "receivedById") REFERENCES "User"("tenantId", "id") ON DELETE RESTRICT ON UPDATE CASCADE;
+ALTER TABLE "GoodsReceipt" ADD CONSTRAINT "GoodsReceipt_tenantId_approvedById_fkey" FOREIGN KEY ("tenantId", "approvedById") REFERENCES "User"("tenantId", "id") ON DELETE RESTRICT ON UPDATE CASCADE;
+ALTER TABLE "GoodsReceipt" ADD CONSTRAINT "GoodsReceipt_tenantId_rejectedById_fkey" FOREIGN KEY ("tenantId", "rejectedById") REFERENCES "User"("tenantId", "id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "GoodsReceiptLine" ADD CONSTRAINT "GoodsReceiptLine_tenantId_fkey" FOREIGN KEY ("tenantId") REFERENCES "Tenant"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 ALTER TABLE "GoodsReceiptLine" ADD CONSTRAINT "GoodsReceiptLine_receiptId_tenantId_purchaseOrderId_fkey" FOREIGN KEY ("receiptId", "tenantId", "purchaseOrderId") REFERENCES "GoodsReceipt"("id", "tenantId", "purchaseOrderId") ON DELETE RESTRICT ON UPDATE CASCADE;
-ALTER TABLE "GoodsReceiptLine" ADD CONSTRAINT "GoodsReceiptLine_tenantId_purchaseOrderId_purchaseOrderLineId_fkey" FOREIGN KEY ("tenantId", "purchaseOrderId", "purchaseOrderLineId") REFERENCES "PurchaseOrderLine"("tenantId", "purchaseOrderId", "id") ON DELETE RESTRICT ON UPDATE CASCADE;
+ALTER TABLE "GoodsReceiptLine" ADD CONSTRAINT "GoodsReceiptLine_poLine_tenant_fkey" FOREIGN KEY ("tenantId", "purchaseOrderId", "purchaseOrderLineId") REFERENCES "PurchaseOrderLine"("tenantId", "purchaseOrderId", "id") ON DELETE RESTRICT ON UPDATE CASCADE;
 ALTER TABLE "GoodsReceiptLine" ADD CONSTRAINT "GoodsReceiptLine_tenantId_purchaseOrderLineId_variantId_fkey" FOREIGN KEY ("tenantId", "purchaseOrderLineId", "variantId") REFERENCES "PurchaseOrderLine"("tenantId", "id", "variantId") ON DELETE RESTRICT ON UPDATE CASCADE;
 ALTER TABLE "GoodsReceiptLine" ADD CONSTRAINT "GoodsReceiptLine_tenantId_variantId_fkey" FOREIGN KEY ("tenantId", "variantId") REFERENCES "Variant"("tenantId", "id") ON DELETE RESTRICT ON UPDATE CASCADE;
 ALTER TABLE "GoodsReceiptLine" ADD CONSTRAINT "GoodsReceiptLine_tenantId_batchId_fkey" FOREIGN KEY ("tenantId", "batchId") REFERENCES "Batch"("tenantId", "id") ON DELETE RESTRICT ON UPDATE CASCADE;

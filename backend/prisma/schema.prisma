@@ -426,7 +426,7 @@ model PurchaseOrder {
   reference    String?
   status       PurchaseOrderStatus @default(OPEN)
   createdById  String
-  createdBy    User                @relation("PO_CreatedBy", fields: [createdById], references: [id])
+  createdBy    User                @relation("PO_CreatedBy", fields: [tenantId, createdById], references: [tenantId, id], onDelete: Restrict)
   createdAt    DateTime            @default(now())
   updatedAt    DateTime            @updatedAt
 
@@ -472,14 +472,14 @@ model GoodsReceipt {
   status          GoodsReceiptStatus @default(DRAFT)
   idempotencyKey  String?
   receivedById    String
-  receivedBy      User               @relation("Receipt_ReceivedBy", fields: [receivedById], references: [id])
+  receivedBy      User               @relation("Receipt_ReceivedBy", fields: [tenantId, receivedById], references: [tenantId, id], onDelete: Restrict)
   receivedAt      DateTime           @default(now())
   submittedAt     DateTime?
   approvedById    String?
-  approvedBy      User?              @relation("Receipt_ApprovedBy", fields: [approvedById], references: [id])
+  approvedBy      User?              @relation("Receipt_ApprovedBy", fields: [tenantId, approvedById], references: [tenantId, id], onDelete: Restrict)
   approvedAt      DateTime?
   rejectedById    String?
-  rejectedBy      User?              @relation("Receipt_RejectedBy", fields: [rejectedById], references: [id])
+  rejectedBy      User?              @relation("Receipt_RejectedBy", fields: [tenantId, rejectedById], references: [tenantId, id], onDelete: Restrict)
   rejectedAt      DateTime?
   rejectionReason String?
 
@@ -499,7 +499,7 @@ model GoodsReceiptLine {
   purchaseOrderId     String
   receipt             GoodsReceipt      @relation(fields: [receiptId, tenantId, purchaseOrderId], references: [id, tenantId, purchaseOrderId], onDelete: Restrict)
   purchaseOrderLineId String
-  poLine              PurchaseOrderLine @relation("ReceiptLinePO", fields: [tenantId, purchaseOrderId, purchaseOrderLineId], references: [tenantId, purchaseOrderId, id], onDelete: Restrict)
+  poLine              PurchaseOrderLine @relation("ReceiptLinePO", fields: [tenantId, purchaseOrderId, purchaseOrderLineId], references: [tenantId, purchaseOrderId, id], onDelete: Restrict, map: "GoodsReceiptLine_poLine_tenant_fkey")
   variantId           String
   poLineVariant       PurchaseOrderLine @relation("ReceiptLinePOVariant", fields: [tenantId, purchaseOrderLineId, variantId], references: [tenantId, id, variantId], onDelete: Restrict)
   variant             Variant           @relation(fields: [tenantId, variantId], references: [tenantId, id])

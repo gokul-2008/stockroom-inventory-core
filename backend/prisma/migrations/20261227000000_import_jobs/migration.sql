@@ -1,9 +1,6 @@
 -- CreateEnum
 CREATE TYPE "ImportJobStatus" AS ENUM ('QUEUED', 'PROCESSING', 'COMPLETED', 'FAILED');
 
--- CreateIndex
-CREATE UNIQUE INDEX "User_tenantId_id_key" ON "User"("tenantId", "id");
-
 -- CreateTable
 CREATE TABLE "ImportJob" (
     "id" TEXT NOT NULL,
