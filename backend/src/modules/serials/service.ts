@@ -30,7 +30,7 @@ function onUnit(
 }
 
 function log(tx: Tx, unit: Serial, type: SerialEventType, actorId: string, reason?: string) {
-  return tx.serialEvent.create({ data: { serialId: unit.id, type, actorId, reason } });
+  return tx.serialEvent.create({ data: { tenantId: unit.tenantId, serialId: unit.id, type, actorId, reason } });
 }
 
 export function markDemo(user: AuthUser, serialNumber: string) {

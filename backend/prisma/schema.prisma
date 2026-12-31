@@ -148,6 +148,8 @@ model User {
   serviceOrdersCreated ServiceOrder[]      @relation("ServiceOrderCreatedBy")
   serviceOrderEvents   ServiceOrderEvent[]
 
+  // Target for composite foreign keys, so a child row cannot point at another company's user.
+  @@unique([tenantId, id])
   @@index([tenantId])
 }
 
@@ -218,6 +220,7 @@ model Serial {
   serviceOrders ServiceOrder[]
 
   @@unique([tenantId, serialNumber])
+  @@unique([tenantId, id])
 }
 
 model Transfer {
@@ -240,7 +243,7 @@ model Transfer {
   shortfallReason       String?
   shortfallNote         String?
   shortfallClosedById   String?
-  shortfallClosedBy     User?          @relation("ShortfallClosedBy", fields: [shortfallClosedById], references: [id], onDelete: Restrict)
+  shortfallClosedBy     User?          @relation("ShortfallClosedBy", fields: [tenantId, shortfallClosedById], references: [tenantId, id], onDelete: Restrict)
   shortfallClosedAt     DateTime?
   lines                 TransferLine[]
   serviceOrdersOutbound ServiceOrder[] @relation("ServiceOrderOutbound")
@@ -268,6 +271,8 @@ model StockCount {
   location      Location    @relation(fields: [locationId], references: [id])
   status        CountStatus @default(OPEN)
   createdAt     DateTime    @default(now())
+  // Everyone who entered a quantity. They stay blind and cannot review this count (R24).
+  counterIds    String[]    @default([])
   submittedById String?
   submittedBy   User?       @relation("CountSubmittedBy", fields: [submittedById], references: [id])
   submittedAt   DateTime?
@@ -395,12 +400,13 @@ model ServiceOrderEvent {
 /// Who changed a unit, when and why (BRD R10, R30).
 model SerialEvent {
   id        String          @id @default(cuid())
+  tenantId  String
   serialId  String
-  serial    Serial          @relation(fields: [serialId], references: [id], onDelete: Restrict)
+  serial    Serial          @relation(fields: [tenantId, serialId], references: [tenantId, id], onDelete: Restrict)
   type      SerialEventType
   reason    String?
   actorId   String
-  actor     User            @relation(fields: [actorId], references: [id], onDelete: Restrict)
+  actor     User            @relation(fields: [tenantId, actorId], references: [tenantId, id], onDelete: Restrict)
   createdAt DateTime        @default(now())
 
   @@index([serialId])

@@ -6,5 +6,7 @@ ALTER TABLE "Transfer"
   ADD COLUMN "shortfallClosedById" TEXT,
   ADD COLUMN "shortfallClosedAt" TIMESTAMP(3);
 
-ALTER TABLE "Transfer" ADD CONSTRAINT "Transfer_shortfallClosedById_fkey"
-  FOREIGN KEY ("shortfallClosedById") REFERENCES "User"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+CREATE UNIQUE INDEX IF NOT EXISTS "User_tenantId_id_key" ON "User"("tenantId", "id");
+
+ALTER TABLE "Transfer" ADD CONSTRAINT "Transfer_tenantId_shortfallClosedById_fkey"
+  FOREIGN KEY ("tenantId", "shortfallClosedById") REFERENCES "User"("tenantId", "id") ON DELETE RESTRICT ON UPDATE CASCADE;
