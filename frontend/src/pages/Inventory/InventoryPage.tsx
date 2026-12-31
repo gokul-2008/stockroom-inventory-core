@@ -50,8 +50,13 @@ export const InventoryPage: React.FC = () => {
     () => new Set(locations.map((l) => l.id)),
     [locations],
   );
-  const { data: allBalances = [], isLoading: loadingBalances } = useInventoryBalances();
+  const [locationFilter, setLocationFilter] = useState<string>(
+    activeLocationId === 'ALL' ? 'ALL' : activeLocationId,
+  );
+  const { data: allBalances = [], isLoading: loadingBalances } = useInventoryBalances(locationFilter);
   const { data: allMovements = [], isLoading: loadingMovements } = useStockMovements();
+  const { data: devices = [] } = useSerializedDevices();
+
   const balances = useMemo(
     () =>
       tier === 'ADMIN'
@@ -66,15 +71,11 @@ export const InventoryPage: React.FC = () => {
         : allMovements.filter((m) => permittedLocationIds.has(m.locationId)),
     [tier, allMovements, permittedLocationIds],
   );
-  const { data: devices = [] } = useSerializedDevices();
 
   const [viewMode, setViewMode] = useState<'PRODUCT' | 'LOCATION' | 'LEDGER'>(
     tabParam === 'ledger' ? 'LEDGER' : 'PRODUCT',
   );
   const [searchTerm, setSearchTerm] = useState('');
-  const [locationFilter, setLocationFilter] = useState<string>(
-    activeLocationId === 'ALL' ? 'ALL' : activeLocationId,
-  );
   const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [movementTypeFilter, setMovementTypeFilter] = useState<string>('ALL');

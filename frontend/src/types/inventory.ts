@@ -93,6 +93,7 @@ export interface Location {
   contactPhone: string;
   capacityUnits: number;
   isActive: boolean;
+  parentId?: string;
   isSamplePlaceholder?: boolean;
 }
 

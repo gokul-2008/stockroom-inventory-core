@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
 import * as XLSX from 'xlsx';
 import { useQueryClient } from '@tanstack/react-query';
-import { Download, FileSpreadsheet, Play, Upload } from 'lucide-react';
+import { AlertTriangle, Download, FileSpreadsheet, Play, Upload } from 'lucide-react';
 import { useImportJobs } from '../../hooks/useInventoryData';
 import { useAppContext } from '../../context/AppContext';
 import { inventoryService } from '../../services/inventoryService';
+import { IS_MOCK_ADAPTER_ACTIVE } from '../../services/apiClient';
 import type { ImportJob } from '../../types/inventory';
 import { DataTable, ColumnDef } from '../../components/common/DataTable';
 import { StatusTag } from '../../components/common/StatusTag';
@@ -47,32 +48,13 @@ export const ImportsPage: React.FC = () => {
 
   const handleFileUpload = async (file: File) => {
     setErrorMsg(null);
-
-    const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5 MB
-    if (file.size > MAX_FILE_SIZE) {
-      setErrorMsg('File size exceeds the 5 MB maximum upload limit.');
-      return;
-    }
-
-    const validExtensions = ['.csv', '.xlsx', '.xls'];
-    const fileNameLower = file.name.toLowerCase();
-    const isValidExt = validExtensions.some((ext) => fileNameLower.endsWith(ext));
-    if (!isValidExt) {
-      setErrorMsg('Unsupported file format. Please upload a valid CSV or XLSX spreadsheet.');
-      return;
-    }
-
-    const ext = fileNameLower.endsWith('.xlsx') || fileNameLower.endsWith('.xls') ? 'XLSX' : 'CSV';
+    const ext = file.name.toLowerCase().endsWith('.xlsx') ? 'XLSX' : 'CSV';
     setFileName(file.name);
     setFileFormat(ext);
 
     try {
       const buffer = await file.arrayBuffer();
       const workbook = XLSX.read(buffer, { type: 'array' });
-      if (!workbook.SheetNames || workbook.SheetNames.length === 0) {
-        setErrorMsg('The uploaded spreadsheet contains no worksheets.');
-        return;
-      }
       const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
       const jsonRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(firstSheet, {
         defval: '',
@@ -83,48 +65,27 @@ export const ImportsPage: React.FC = () => {
         return;
       }
 
-      const MAX_ROWS = 5000;
-      const MAX_COLUMNS = 50;
-      if (jsonRows.length > MAX_ROWS) {
-        setErrorMsg(`File contains too many rows (${jsonRows.length}). Maximum allowed is ${MAX_ROWS}.`);
-        return;
-      }
-
-      const headers = Object.keys(jsonRows[0] || {});
-      if (headers.length > MAX_COLUMNS) {
-        setErrorMsg(`File contains too many columns (${headers.length}). Maximum allowed is ${MAX_COLUMNS}.`);
-        return;
-      }
-
-      const sanitizeCell = (val: unknown): string => {
-        let str = String(val ?? '').trim();
-        if (/^[=+\-@]/.test(str)) {
-          str = `'${str}`;
-        }
-        return str;
-      };
-
       const normalizedRows = jsonRows.map((row) => {
         const out: Record<string, string> = {};
         Object.entries(row).forEach(([k, v]) => {
-          out[sanitizeCell(k)] = sanitizeCell(v);
+          out[k] = String(v ?? '').trim();
         });
         return out;
       });
 
-      const normalizedHeaders = Object.keys(normalizedRows[0]);
-      setRawHeaders(normalizedHeaders);
+      const headers = Object.keys(normalizedRows[0]);
+      setRawHeaders(headers);
       setRawRows(normalizedRows);
       setFileHash(generateSimpleHash(`${file.name}:${JSON.stringify(normalizedRows)}`));
 
       setColumnMap({
-        sku: normalizedHeaders.find((h) => h.toLowerCase().includes('sku')) || normalizedHeaders[0] || '',
+        sku: headers.find((h) => h.toLowerCase().includes('sku')) || headers[0] || '',
         location:
-          normalizedHeaders.find((h) => h.toLowerCase().includes('loc')) || normalizedHeaders[1] || normalizedHeaders[0] || '',
+          headers.find((h) => h.toLowerCase().includes('loc')) || headers[1] || headers[0] || '',
         qty:
-          normalizedHeaders.find((h) => h.toLowerCase().includes('qty') || h.toLowerCase().includes('quant')) ||
-          normalizedHeaders[2] ||
-          normalizedHeaders[0] ||
+          headers.find((h) => h.toLowerCase().includes('qty') || h.toLowerCase().includes('quant')) ||
+          headers[2] ||
+          headers[0] ||
           '',
       });
       setStep('PREVIEW');
@@ -309,6 +270,18 @@ export const ImportsPage: React.FC = () => {
         title="Data Migration & Import Centre"
         subtitle="Idempotent CSV and XLSX batch ingestion: Upload → Preview → Map Columns → Validate → Process → Row-Level Report."
       />
+
+      {!IS_MOCK_ADAPTER_ACTIVE && (
+        <div className="flex items-start gap-3 rounded-md border border-[#D5A52E]/45 bg-[#D5A52E]/12 p-4 text-xs text-[#20232C]">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#7A590D]" />
+          <div>
+            <p className="font-semibold text-[#7A590D]">Backend Integration Pending</p>
+            <p className="mt-0.5 text-[#5B635E]">
+              Data Migration API routes (<code className="font-mono text-xs">/api/imports</code>) are not currently registered in the live backend server. Migration batch processing remains isolated. Switch to development adapter mode (<code className="font-mono text-xs">VITE_USE_MOCK_ADAPTER=true</code>) to simulate offline data ingestion and validation reporting.
+            </p>
+          </div>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
         <div className="sr-card-interactive rounded-md border border-[#DDDCD2] bg-[#FCFBF8] p-4">

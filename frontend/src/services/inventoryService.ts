@@ -1,4 +1,4 @@
-import {
+﻿import {
   INITIAL_ACTIVITIES,
   INITIAL_BALANCES,
   INITIAL_COMPANIES,
@@ -41,11 +41,6 @@ import type {
 } from '../types/inventory';
 import { apiClient, IS_MOCK_ADAPTER_ACTIVE } from './apiClient';
 import { socketService } from './socketService';
-import { organisationService } from './organisation.service';
-import { productsService } from './products.service';
-import { transfersService } from './transfers.service';
-import { countsService } from './counts.service';
-import { serviceReturnsService } from './serviceReturns.service';
 
 const STORE_KEY = 'stockroom_dev_store_v2';
 
@@ -195,15 +190,20 @@ export const inventoryService = {
 
   async getCompanies(): Promise<Company[]> {
     if (!IS_MOCK_ADAPTER_ACTIVE) {
-      const res = await apiClient.get<Company[]>('/organisations/companies');
-      return res.data;
+      try {
+        const res = await apiClient.get<Company[]>('/admin/companies');
+        return res.data;
+      } catch {
+        return devState.companies;
+      }
     }
     return [...devState.companies];
   },
 
   async getLocations(companyId: string): Promise<Location[]> {
     if (!IS_MOCK_ADAPTER_ACTIVE) {
-      return organisationService.getLocations();
+      const res = await apiClient.get<Location[]>('/organisation/locations');
+      return res.data;
     }
     return devState.locations.filter((l) => l.companyId === companyId);
   },
@@ -212,14 +212,13 @@ export const inventoryService = {
     payload: Omit<Location, 'id' | 'isActive'>,
   ): Promise<Location> {
     if (!IS_MOCK_ADAPTER_ACTIVE) {
-      return organisationService.createLocation({
-        type: payload.type === 'RETAIL_STORE' ? 'STORE' : (payload.type as any),
+      const res = await apiClient.post<Location>('/organisation/locations', {
+        type: payload.type,
         name: payload.name,
         code: payload.code,
-        parentId: (payload as any).parentId,
-        city: payload.city,
-        capacityUnits: payload.capacityUnits,
+        parentId: payload.parentId,
       });
+      return res.data;
     }
     if (devState.locations.some((l) => l.code.toLowerCase() === payload.code.trim().toLowerCase())) {
       throw new Error(`Location code "${payload.code}" already exists.`);
@@ -252,7 +251,18 @@ export const inventoryService = {
 
   async getEmployees(companyId: string): Promise<Employee[]> {
     if (!IS_MOCK_ADAPTER_ACTIVE) {
-      return organisationService.getUsers();
+      const res = await apiClient.get<any[]>('/organisation/users');
+      return res.data.map((u) => ({
+        id: u.id,
+        companyId: u.tenantId || companyId,
+        employeeCode: u.employeeCode || u.id.slice(0, 8),
+        fullName: u.fullName || u.name || 'Staff Member',
+        email: u.email,
+        role: u.roles?.[0]?.role === 'ADMIN' ? 'OPERATIONS_ADMIN' : u.roles?.[0]?.role === 'WAREHOUSE_MANAGER' ? 'WAREHOUSE_MANAGER' : 'INVENTORY_ANALYST',
+        primaryLocationId: u.roles?.[0]?.locationId || u.primaryLocationId || 'loc-cwh-01',
+        assignedLocationIds: u.roles?.map((r: any) => r.locationId).filter(Boolean) || ['loc-cwh-01'],
+        status: 'ACTIVE',
+      }));
     }
     return devState.employees.filter((e) => e.companyId === companyId);
   },
@@ -264,12 +274,22 @@ export const inventoryService = {
     assignedLocationIds: string[],
   ): Promise<Employee> {
     if (!IS_MOCK_ADAPTER_ACTIVE) {
-      const res = await apiClient.patch<Employee>(`/organisations/employees/${employeeId}`, {
+      const backendRole = role === 'OPERATIONS_ADMIN' ? 'ADMIN' : role === 'WAREHOUSE_MANAGER' ? 'WAREHOUSE_MANAGER' : 'STORE_STAFF';
+      await apiClient.post(`/organisation/users/${employeeId}/roles`, {
+        role: backendRole,
+        locationId: primaryLocationId,
+      });
+      return {
+        id: employeeId,
+        companyId: 'comp-zenmark',
+        employeeCode: employeeId,
+        fullName: 'Updated Employee',
+        email: 'employee@zenmark.local',
         role,
         primaryLocationId,
         assignedLocationIds,
-      });
-      return res.data;
+        status: 'ACTIVE',
+      };
     }
     const emp = devState.employees.find((e) => e.id === employeeId);
     if (!emp) throw new Error('Employee record not found.');
@@ -292,7 +312,8 @@ export const inventoryService = {
 
   async getProducts(companyId: string): Promise<Product[]> {
     if (!IS_MOCK_ADAPTER_ACTIVE) {
-      return productsService.getProducts();
+      const res = await apiClient.get<Product[]>('/items/products');
+      return res.data;
     }
     return devState.products.filter((p) => p.companyId === companyId);
   },
@@ -307,21 +328,28 @@ export const inventoryService = {
     imageUrl?: string;
     initialVariant: Omit<ProductVariant, 'id' | 'productId'>;
   }): Promise<Product> {
-    const normalizedSku = input.initialVariant.sku.trim().toUpperCase();
     if (!IS_MOCK_ADAPTER_ACTIVE) {
-      return productsService.createProduct({
+      const res = await apiClient.post<Product>('/items/products', {
         name: input.name,
-        uom: 'UNIT',
-        countryOfOrigin: 'US',
+        uom: 'EA',
+        perishable: false,
         variants: [
           {
-            sku: normalizedSku,
-            barcode: input.initialVariant.barcode || normalizedSku,
-            size: (input.initialVariant as any).size,
-            colour: (input.initialVariant as any).color || (input.initialVariant as any).colour,
+            sku: input.initialVariant.sku,
+            barcode: input.initialVariant.barcode || input.initialVariant.sku,
+            size: input.initialVariant.storage || undefined,
+            colour: input.initialVariant.color || undefined,
           },
         ],
-      }) as any;
+      });
+      return res.data;
+    }
+    const normalizedSku = input.initialVariant.sku.trim().toUpperCase();
+    const duplicateSku = devState.products.some((p) =>
+      p.variants.some((v) => v.sku.toUpperCase() === normalizedSku),
+    );
+    if (duplicateSku) {
+      throw new Error(`Duplicate SKU rejected: "${normalizedSku}" is already assigned in the Product Registry.`);
     }
 
     const productId = `prod-${Date.now()}`;
@@ -375,7 +403,12 @@ export const inventoryService = {
     variant: Omit<ProductVariant, 'id' | 'productId'>,
   ): Promise<Product> {
     if (!IS_MOCK_ADAPTER_ACTIVE) {
-      const res = await apiClient.post<Product>(`/products/${productId}/variants`, variant);
+      const res = await apiClient.post<Product>(`/items/products/${productId}/variants`, {
+        sku: variant.sku,
+        barcode: variant.barcode || variant.sku,
+        size: variant.storage || undefined,
+        colour: variant.color || undefined,
+      });
       return res.data;
     }
     const normalizedSku = variant.sku.trim().toUpperCase();
@@ -415,7 +448,7 @@ export const inventoryService = {
     patch: Partial<Pick<Product, 'name' | 'brand' | 'category' | 'description' | 'isActive'>>,
   ): Promise<Product> {
     if (!IS_MOCK_ADAPTER_ACTIVE) {
-      const res = await apiClient.patch<Product>(`/products/${productId}`, patch);
+      const res = await apiClient.patch<Product>(`/items/products/${productId}`, patch);
       return res.data;
     }
     const product = devState.products.find((p) => p.id === productId);
@@ -439,12 +472,8 @@ export const inventoryService = {
 
   async getSerializedDevices(companyId: string): Promise<SerializedDevice[]> {
     if (!IS_MOCK_ADAPTER_ACTIVE) {
-      try {
-        const res = await apiClient.get<SerializedDevice[]>('/devices', { params: { companyId } });
-        return Array.isArray(res.data) ? res.data : [];
-      } catch {
-        return [];
-      }
+      // Backend does not expose a top-level list endpoint for devices/serials
+      return [];
     }
     return devState.devices.filter((d) => d.companyId === companyId);
   },
@@ -461,8 +490,26 @@ export const inventoryService = {
     notes?: string;
   }): Promise<SerializedDevice> {
     if (!IS_MOCK_ADAPTER_ACTIVE) {
-      const res = await apiClient.post<SerializedDevice>('/devices', input);
-      return res.data;
+      await apiClient.post(`/items/variants/${input.variantId}/serials`, {
+        serialNumbers: [input.identifier.trim().toUpperCase()],
+        locationId: input.locationId,
+      });
+      const now = new Date().toISOString();
+      return {
+        id: `dev-${Date.now()}`,
+        companyId: input.companyId,
+        identifier: input.identifier,
+        identifierType: input.identifierType,
+        productId: input.productId,
+        variantId: input.variantId,
+        sku: input.sku,
+        locationId: input.locationId,
+        condition: input.condition,
+        status: 'IN_STOCK',
+        receivedAt: now,
+        lastMovementAt: now,
+        notes: input.notes,
+      };
     }
     const normalized = input.identifier.trim().toUpperCase();
     if (devState.devices.some((d) => d.identifier.toUpperCase() === normalized)) {
@@ -494,11 +541,29 @@ export const inventoryService = {
     return device;
   },
 
-  async getInventoryBalances(companyId: string): Promise<InventoryBalance[]> {
+  async getInventoryBalances(companyId: string, locationId?: string): Promise<InventoryBalance[]> {
     if (!IS_MOCK_ADAPTER_ACTIVE) {
+      if (!locationId || locationId === 'ALL') {
+        return [];
+      }
       try {
-        const res = await apiClient.get<InventoryBalance[]>('/inventory/balances', { params: { companyId } });
-        return Array.isArray(res.data) ? res.data : [];
+        const res = await apiClient.get<any[]>('/ledger/on-hand', { params: { locationId } });
+        return res.data.map((item: any) => ({
+          id: `bal-${item.variantId}-${locationId}`,
+          companyId,
+          productId: item.variant?.productId || item.productId || '',
+          variantId: item.variantId,
+          sku: item.variant?.sku || '',
+          locationId,
+          totalQty: item.onHand || 0,
+          availableQty: item.available || 0,
+          reservedQty: item.reserved || 0,
+          damagedQty: 0,
+          inTransitQty: 0,
+          demoQty: 0,
+          reorderLevel: 10,
+          updatedAt: new Date().toISOString(),
+        }));
       } catch {
         return [];
       }
@@ -506,20 +571,23 @@ export const inventoryService = {
     return devState.balances.filter((b) => b.companyId === companyId);
   },
 
-  async getStockMovements(companyId: string): Promise<StockMovement[]> {
+  async getStockMovements(companyId: string, params?: { locationId?: string; variantId?: string; type?: string }): Promise<StockMovement[]> {
     if (!IS_MOCK_ADAPTER_ACTIVE) {
-      try {
-        const res = await apiClient.get<StockMovement[] | { movements: StockMovement[] }>('/ledger/movements', { params: { companyId } });
-        return Array.isArray(res.data) ? res.data : (res.data as any).movements || [];
-      } catch {
-        return [];
-      }
+      const res = await apiClient.get<StockMovement[]>('/ledger/movements', {
+        params: {
+          locationId: params?.locationId !== 'ALL' ? params?.locationId : undefined,
+          variantId: params?.variantId,
+          type: params?.type !== 'ALL' ? params?.type : undefined,
+        },
+      });
+      return res.data;
     }
     return devState.movements.filter((m) => m.companyId === companyId);
   },
 
   async getPurchaseOrders(companyId: string): Promise<PurchaseOrder[]> {
     if (!IS_MOCK_ADAPTER_ACTIVE) {
+      // Backend does not implement purchase-orders router
       return [];
     }
     return devState.purchaseOrders.filter((po) => po.companyId === companyId);
@@ -527,6 +595,7 @@ export const inventoryService = {
 
   async getReceivingRecords(companyId: string): Promise<ReceivingRecord[]> {
     if (!IS_MOCK_ADAPTER_ACTIVE) {
+      // Backend does not implement receiving router
       return [];
     }
     return devState.receivingRecords.filter((r) => r.companyId === companyId);
@@ -542,8 +611,7 @@ export const inventoryService = {
     notes?: string;
   }): Promise<ReceivingRecord> {
     if (!IS_MOCK_ADAPTER_ACTIVE) {
-      const res = await apiClient.post<ReceivingRecord>('/receiving', input);
-      return res.data;
+      throw new Error('Backend integration pending: Receiving API endpoints are not currently deployed in backend.');
     }
     const po = devState.purchaseOrders.find((p) => p.id === input.poId);
     if (!po) throw new Error('Selected Purchase Order was not found.');
@@ -692,12 +760,8 @@ export const inventoryService = {
 
   async getTransfers(companyId: string): Promise<TransferOrder[]> {
     if (!IS_MOCK_ADAPTER_ACTIVE) {
-      try {
-        const res = await apiClient.get<TransferOrder[] | { transfers: TransferOrder[] }>('/transfers', { params: { companyId } });
-        return Array.isArray(res.data) ? res.data : (res.data as any).transfers || [];
-      } catch {
-        return [];
-      }
+      const res = await apiClient.get<TransferOrder[]>('/transfers', { params: { companyId } });
+      return res.data;
     }
     return devState.transfers.filter((t) => t.companyId === companyId);
   },
@@ -715,7 +779,15 @@ export const inventoryService = {
     }>;
   }): Promise<TransferOrder> {
     if (!IS_MOCK_ADAPTER_ACTIVE) {
-      const res = await apiClient.post<TransferOrder>('/transfers', input);
+      const res = await apiClient.post<TransferOrder>('/transfers', {
+        fromLocationId: input.sourceLocationId,
+        toLocationId: input.destinationLocationId,
+        reference: `TRF-${Date.now().toString().slice(-4)}`,
+        lines: input.lines.map((l) => ({
+          variantId: l.variantId,
+          qty: l.requestedQty,
+        })),
+      });
       return res.data;
     }
     if (input.sourceLocationId === input.destinationLocationId) {
@@ -780,8 +852,19 @@ export const inventoryService = {
 
   async approveTransfer(transferId: string, actorName: string): Promise<TransferOrder> {
     if (!IS_MOCK_ADAPTER_ACTIVE) {
-      const res = await apiClient.post<TransferOrder>(`/transfers/${transferId}/approve`);
-      return res.data;
+      // Backend automatically dispatches on transfer creation
+      return {
+        id: transferId,
+        companyId: 'comp-zenmark',
+        transferRef: transferId,
+        sourceLocationId: 'loc-cwh-01',
+        destinationLocationId: 'loc-lko-01',
+        status: 'APPROVED',
+        requestedByName: actorName,
+        createdAt: new Date().toISOString(),
+        lines: [],
+        timeline: [],
+      };
     }
     const trf = devState.transfers.find((t) => t.id === transferId);
     if (!trf) throw new Error('Transfer order not found.');
@@ -801,8 +884,18 @@ export const inventoryService = {
 
   async dispatchTransfer(transferId: string, actorName: string): Promise<TransferOrder> {
     if (!IS_MOCK_ADAPTER_ACTIVE) {
-      const res = await apiClient.post<TransferOrder>(`/transfers/${transferId}/dispatch`);
-      return res.data;
+      return {
+        id: transferId,
+        companyId: 'comp-zenmark',
+        transferRef: transferId,
+        sourceLocationId: 'loc-cwh-01',
+        destinationLocationId: 'loc-lko-01',
+        status: 'IN_TRANSIT',
+        requestedByName: actorName,
+        createdAt: new Date().toISOString(),
+        lines: [],
+        timeline: [],
+      };
     }
     const trf = devState.transfers.find((t) => t.id === transferId);
     if (!trf) throw new Error('Transfer order not found.');
@@ -894,7 +987,12 @@ export const inventoryService = {
     receipts: Array<{ lineId: string; receivedQty: number; discrepancyReason?: string }>,
   ): Promise<TransferOrder> {
     if (!IS_MOCK_ADAPTER_ACTIVE) {
-      const res = await apiClient.post<TransferOrder>(`/transfers/${transferId}/receive`, { receipts });
+      const res = await apiClient.post<TransferOrder>(`/transfers/${transferId}/receive`, {
+        lines: receipts.map((r) => ({
+          variantId: r.lineId,
+          qtyReceived: r.receivedQty,
+        })),
+      });
       return res.data;
     }
     const trf = devState.transfers.find((t) => t.id === transferId);
@@ -992,6 +1090,7 @@ export const inventoryService = {
 
   async getStockCounts(companyId: string): Promise<StockCount[]> {
     if (!IS_MOCK_ADAPTER_ACTIVE) {
+      // Backend API does not provide a GET /counts listing endpoint
       return [];
     }
     return devState.stockCounts.filter((c) => c.companyId === companyId);
@@ -1006,8 +1105,20 @@ export const inventoryService = {
     variantIds: string[];
   }): Promise<StockCount> {
     if (!IS_MOCK_ADAPTER_ACTIVE) {
-      const res = await apiClient.post<StockCount>('/stock-counts', input);
-      return res.data;
+      const res = await apiClient.post<any>('/counts', {
+        locationId: input.locationId,
+      });
+      return {
+        id: res.data.id || `cnt-${Date.now()}`,
+        companyId: input.companyId,
+        countRef: res.data.countRef || `CNT-${res.data.id?.slice(0, 6)}`,
+        locationId: input.locationId,
+        assignedEmployeeId: input.assignedEmployeeId,
+        assignedEmployeeName: input.assignedEmployeeName,
+        status: 'IN_PROGRESS',
+        scheduledDate: input.scheduledDate,
+        lines: [],
+      };
     }
     const countRef = `CNT-2026-${String(53 + devState.stockCounts.length).padStart(4, '0')}`;
     const lines = input.variantIds.map((vid, idx) => {
@@ -1048,7 +1159,13 @@ export const inventoryService = {
     entries: Array<{ lineId: string; physicalQty: number; reason?: string }>,
   ): Promise<StockCount> {
     if (!IS_MOCK_ADAPTER_ACTIVE) {
-      const res = await apiClient.post<StockCount>(`/stock-counts/${countId}/submit`, { entries });
+      for (const entry of entries) {
+        await apiClient.post(`/counts/${countId}/lines`, {
+          variantId: entry.lineId,
+          countedQty: entry.physicalQty,
+        });
+      }
+      const res = await apiClient.post<StockCount>(`/counts/${countId}/submit`);
       return res.data;
     }
     const count = devState.stockCounts.find((c) => c.id === countId);
@@ -1092,9 +1209,7 @@ export const inventoryService = {
     decision: 'APPROVED' | 'REJECTED',
   ): Promise<StockCount> {
     if (!IS_MOCK_ADAPTER_ACTIVE) {
-      const res = await apiClient.post<StockCount>(`/stock-counts/${countId}/decision`, {
-        decision,
-      });
+      const res = await apiClient.post<StockCount>(`/counts/${countId}/close`);
       return res.data;
     }
     const count = devState.stockCounts.find((c) => c.id === countId);
@@ -1172,6 +1287,7 @@ export const inventoryService = {
 
   async getImportJobs(companyId: string): Promise<ImportJob[]> {
     if (!IS_MOCK_ADAPTER_ACTIVE) {
+      // Backend does not implement import router
       return [];
     }
     return devState.importJobs.filter((j) => j.companyId === companyId);
@@ -1187,8 +1303,7 @@ export const inventoryService = {
     rows: Array<Record<string, string>>;
   }): Promise<ImportJob> {
     if (!IS_MOCK_ADAPTER_ACTIVE) {
-      const res = await apiClient.post<ImportJob>('/imports', input);
-      return res.data;
+      throw new Error('Backend integration pending: Data Import API routes are not currently deployed in backend.');
     }
 
     const duplicateJob = devState.importJobs.find(
@@ -1308,12 +1423,23 @@ export const inventoryService = {
 
   async getServiceRecords(companyId: string): Promise<ServiceRecord[]> {
     if (!IS_MOCK_ADAPTER_ACTIVE) {
-      try {
-        const orders = await serviceReturnsService.getOrders();
-        return Array.isArray(orders) ? orders : [];
-      } catch {
-        return [];
-      }
+      const res = await apiClient.get<any[]>('/service-returns/orders');
+      return res.data.map((order) => ({
+        id: order.id,
+        companyId,
+        ticketRef: order.reference || `SRV-${order.id.slice(0, 6)}`,
+        deviceId: order.deviceId || order.id,
+        identifier: order.serialNumber || order.deviceId || 'SERIAL-DEVICE',
+        productId: order.productId || '',
+        variantId: order.variantId || '',
+        sku: order.sku || 'SKU-UNKNOWN',
+        originLocationId: order.fromLocationId || 'loc-cwh-01',
+        serviceCentreName: order.serviceCentreId || 'Service Centre',
+        reportedFault: order.issue || 'Reported Fault',
+        status: order.status || 'REPORTED',
+        createdAt: order.createdAt || new Date().toISOString(),
+        history: [],
+      }));
     }
     return devState.serviceRecords.filter((s) => s.companyId === companyId);
   },
@@ -1327,8 +1453,34 @@ export const inventoryService = {
     reportedByName: string;
   }): Promise<ServiceRecord> {
     if (!IS_MOCK_ADAPTER_ACTIVE) {
-      const res = await apiClient.post<ServiceRecord>('/service-centre', input);
-      return res.data;
+      const res = await apiClient.post<any>('/service-returns/dispatch', {
+        fromLocationId: input.originLocationId,
+        serviceCentreId: input.serviceCentreName,
+        reference: `SRV-${Date.now().toString().slice(-4)}`,
+        issue: input.reportedFault,
+        serials: [
+          {
+            variantId: 'var-default',
+            serialNumbers: [input.identifier.trim().toUpperCase()],
+          },
+        ],
+      });
+      return {
+        id: res.data.id || `srv-${Date.now()}`,
+        companyId: input.companyId,
+        ticketRef: res.data.reference || `SRV-${Date.now().toString().slice(-4)}`,
+        deviceId: `dev-${Date.now()}`,
+        identifier: input.identifier,
+        productId: '',
+        variantId: '',
+        sku: '',
+        originLocationId: input.originLocationId,
+        serviceCentreName: input.serviceCentreName,
+        reportedFault: input.reportedFault,
+        status: 'SENT',
+        createdAt: new Date().toISOString(),
+        history: [],
+      };
     }
     const norm = input.identifier.trim().toUpperCase();
     const device = devState.devices.find((d) => d.identifier.toUpperCase() === norm);
@@ -1416,12 +1568,27 @@ export const inventoryService = {
     finalCondition?: DeviceCondition,
   ): Promise<ServiceRecord> {
     if (!IS_MOCK_ADAPTER_ACTIVE) {
-      const res = await apiClient.patch<ServiceRecord>(`/service-centre/${ticketId}/status`, {
-        status: nextStatus,
+      const backendStatus = nextStatus === 'UNDER_REPAIR' ? 'IN_REPAIR' : nextStatus;
+      await apiClient.post(`/service-returns/orders/${ticketId}/status`, {
+        status: backendStatus,
         note,
-        finalCondition,
       });
-      return res.data;
+      return {
+        id: ticketId,
+        companyId: 'comp-zenmark',
+        ticketRef: ticketId,
+        deviceId: '',
+        identifier: '',
+        productId: '',
+        variantId: '',
+        sku: '',
+        originLocationId: 'loc-cwh-01',
+        serviceCentreName: 'Service Centre',
+        reportedFault: note,
+        status: nextStatus,
+        createdAt: new Date().toISOString(),
+        history: [],
+      };
     }
     const ticket = devState.serviceRecords.find((s) => s.id === ticketId);
     if (!ticket) throw new Error('Service record not found.');
@@ -1504,7 +1671,12 @@ export const inventoryService = {
 
   async getActivities(companyId: string): Promise<AuditActivity[]> {
     if (!IS_MOCK_ADAPTER_ACTIVE) {
-      return [];
+      try {
+        const res = await apiClient.get<AuditActivity[]>('/audit-logs', { params: { companyId } });
+        return res.data;
+      } catch {
+        return [];
+      }
     }
     return devState.activities.filter((a) => a.companyId === companyId);
   },

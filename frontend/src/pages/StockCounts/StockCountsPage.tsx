@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { Check, ClipboardCheck, Plus, X } from 'lucide-react';
+import { AlertTriangle, Check, ClipboardCheck, Plus, X } from 'lucide-react';
 import {
   useEmployees,
   useInventoryBalances,
@@ -11,6 +11,7 @@ import {
 } from '../../hooks/useInventoryData';
 import { useAppContext } from '../../context/AppContext';
 import { inventoryService } from '../../services/inventoryService';
+import { IS_MOCK_ADAPTER_ACTIVE } from '../../services/apiClient';
 import { getDashboardTier, getPermittedLocations } from '../../auth/rbac';
 import type { StockCount } from '../../types/inventory';
 import { DataTable, ColumnDef } from '../../components/common/DataTable';
@@ -258,6 +259,18 @@ export const StockCountsPage: React.FC = () => {
           </button>
         }
       />
+
+      {!IS_MOCK_ADAPTER_ACTIVE && (
+        <div className="flex items-start gap-3 rounded-md border border-[#3457D5]/45 bg-[#3457D5]/10 p-4 text-xs text-[#20232C]">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#3457D5]" />
+          <div>
+            <p className="font-semibold text-[#3457D5]">Stock Count Listing Endpoint Unavailable in Backend API</p>
+            <p className="mt-0.5 text-[#5B635E]">
+              The backend API (<code className="font-mono text-xs">/api/counts</code>) supports creating counts, recording lines, submitting, and deciding variances, but does not provide a <code className="font-mono text-xs">GET /api/counts</code> listing endpoint. Existing count sheets are listed locally or in development adapter mode.
+            </p>
+          </div>
+        </div>
+      )}
 
       <ModuleVisualBanner
         imageSrc={MEDIA_ASSETS.operations.stockCountAudit}

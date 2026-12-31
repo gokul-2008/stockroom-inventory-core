@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { Check, PackageCheck } from 'lucide-react';
+import { AlertTriangle, Check, PackageCheck } from 'lucide-react';
 import {
   useLocations,
   useProducts,
@@ -9,6 +9,7 @@ import {
 } from '../../hooks/useInventoryData';
 import { useAppContext } from '../../context/AppContext';
 import { inventoryService } from '../../services/inventoryService';
+import { IS_MOCK_ADAPTER_ACTIVE } from '../../services/apiClient';
 import { MEDIA_ASSETS } from '../../data/sampleData';
 import type { DeviceCondition, ReceivingLineInput } from '../../types/inventory';
 import { StatusTag } from '../../components/common/StatusTag';
@@ -241,6 +242,18 @@ export const ReceivingPage: React.FC = () => {
           { label: 'Posted GRNs', value: receivingRecords.length, accentClass: 'text-[#7A590D]' },
         ]}
       />
+
+      {!IS_MOCK_ADAPTER_ACTIVE && (
+        <div className="flex items-start gap-3 rounded-md border border-[#D5A52E]/45 bg-[#D5A52E]/12 p-4 text-xs text-[#20232C]">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#7A590D]" />
+          <div>
+            <p className="font-semibold text-[#7A590D]">Backend Integration Pending</p>
+            <p className="mt-0.5 text-[#5B635E]">
+              Receiving API endpoints are not currently registered in the backend server (<code className="font-mono text-xs">gokul-2008/stockroom-inventory-core</code>). Inbound receiving workflows remain isolated pending backend deployment. Switch to development adapter mode (<code className="font-mono text-xs">VITE_USE_MOCK_ADAPTER=true</code>) to simulate dock operations offline.
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* PO Selection & Receiving Workbench */}
       <section className="rounded-md border border-[#DDDCD2] bg-[#FCFBF8] p-5">
