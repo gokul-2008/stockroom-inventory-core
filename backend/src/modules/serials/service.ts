@@ -65,3 +65,17 @@ export function sellUnit(user: AuthUser, serialNumber: string, billNumber: strin
     return tx.serial.update({ where: { id: unit.id }, data: { status: 'SOLD', locationId: null } });
   });
 }
+
+/** Finds a unit by any number that can be scanned from its box. */
+export async function findUnit(user: AuthUser, value: string) {
+  const unit = await prisma.serial.findFirst({
+    where: { tenantId: user.tenantId, OR: [{ serialNumber: value }, { imei2: value }, { makerSerial: value }] },
+    include: { variant: { include: { product: true } } },
+  });
+  if (!unit) throw notFound('Serial');
+  const { variant, ...data } = unit;
+  const location = unit.locationId
+    ? await prisma.location.findFirst({ where: { id: unit.locationId, tenantId: user.tenantId } })
+    : null;
+  return { ...data, sku: variant.sku, model: variant.product.name, locationName: location?.name ?? null };
+}

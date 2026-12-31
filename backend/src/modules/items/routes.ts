@@ -4,8 +4,9 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../../config/prisma.js';
 import { canAccessLocation, requireRole } from '../../middleware/auth.js';
-import { validationError, conflict, forbidden, notFound } from '../../utils/errors.js';
+import { validationError, conflict, forbidden, notFound, unprocessable } from '../../utils/errors.js';
 import { countryCode } from '../../utils/country.js';
+import { isValidImei } from '../../utils/imei.js';
 import { param } from '../../utils/params.js';
 
 export const itemsRouter = Router();
@@ -22,6 +23,12 @@ const productSchema = z.object({
   uom: z.string().min(1).max(10).default('EA'),
   perishable: z.boolean().default(false),
   countryOfOrigin: countryCode.optional(),
+  brand: z.string().trim().min(1).max(60).optional(),
+  category: z.enum(['MOBILE', 'LAPTOP', 'TV', 'ACCESSORY']).optional(),
+  hsn: z.string().regex(/^\d{4,8}$/, 'HSN code has 4 to 8 digits').optional(),
+  mrp: z.number().positive().max(9999999999).multipleOf(0.01).optional(),
+  serialTracked: z.boolean().optional(),
+  discontinued: z.boolean().optional(),
   variants: z.array(variantInput).min(1),
 });
 
@@ -29,10 +36,20 @@ const patchProductSchema = productSchema.omit({ variants: true }).partial();
 
 // locationId: where the devices are now. Without it the serials are registered but cannot be
 // dispatched until a receipt places them at a location.
-const serialsSchema = z.object({
-  serialNumbers: z.array(z.string().min(1)).min(1),
-  locationId: z.string().min(1).optional(),
+const unitInput = z.object({
+  serialNumber: z.string().trim().min(1).max(60),
+  imei2: z.string().trim().min(1).max(60).optional(),
+  makerSerial: z.string().trim().min(1).max(60).optional(),
 });
+
+// Either plain numbers or units with a second IMEI and maker serial.
+const serialsSchema = z
+  .object({
+    serialNumbers: z.array(z.string().trim().min(1)).optional(),
+    units: z.array(unitInput).optional(),
+    locationId: z.string().min(1).optional(),
+  })
+  .refine((v) => (v.serialNumbers?.length ?? 0) + (v.units?.length ?? 0) > 0, { message: 'No units to register' });
 
 async function assertUniqueCodes(tenantId: string, variants: z.infer<typeof variantInput>[]) {
   const skus = variants.map((v) => v.sku);
@@ -117,9 +134,22 @@ itemsRouter.post('/variants/:id/serials', requireRole('ADMIN', 'WAREHOUSE_MANAGE
   if (!parsed.success) throw validationError(parsed.error.flatten());
   const user = req.user!;
   const { tenantId } = user;
-  const { serialNumbers, locationId } = parsed.data;
-  const variant = await prisma.variant.findFirst({ where: { id: param(req.params.id), tenantId } });
+  const { locationId } = parsed.data;
+  const units: z.infer<typeof unitInput>[] = [
+    ...(parsed.data.serialNumbers ?? []).map((serialNumber) => ({ serialNumber })),
+    ...(parsed.data.units ?? []),
+  ];
+  const variant = await prisma.variant.findFirst({
+    where: { id: param(req.params.id), tenantId },
+    include: { product: true },
+  });
   if (!variant) throw notFound('Variant');
+  if (variant.product.serialTracked === false) throw unprocessable('This model is tracked by quantity, not by serial');
+
+  const imeis = units.flatMap((u) => [...(variant.product.category === 'MOBILE' ? [u.serialNumber] : []), ...(u.imei2 ? [u.imei2] : [])]);
+  const invalid = imeis.filter((value) => !isValidImei(value));
+  // The whole list is held until the wrong numbers are corrected.
+  if (invalid.length) throw unprocessable(`IMEI needs correction: ${invalid.join(', ')}`);
 
   if (locationId) {
     const location = await prisma.location.findFirst({ where: { id: locationId, tenantId } });
@@ -127,24 +157,26 @@ itemsRouter.post('/variants/:id/serials', requireRole('ADMIN', 'WAREHOUSE_MANAGE
     if (!canAccessLocation(user, location.id)) throw forbidden('No access to this location');
   }
 
-  if (new Set(serialNumbers).size !== serialNumbers.length) {
+  // A number identifies one unit, whether it is the first or the second IMEI.
+  const numbers = units.flatMap((u) => [u.serialNumber, ...(u.imei2 ? [u.imei2] : [])]);
+  if (new Set(numbers).size !== numbers.length) {
     throw conflict('Serial repeated within the same request');
   }
   const existing = await prisma.serial.findFirst({
-    where: { tenantId, serialNumber: { in: serialNumbers } },
+    where: { tenantId, OR: [{ serialNumber: { in: numbers } }, { imei2: { in: numbers } }] },
     select: { serialNumber: true },
   });
   if (existing) throw conflict(`Serial already registered: ${existing.serialNumber}`);
 
   await prisma.serial.createMany({
-    data: serialNumbers.map((serialNumber) => ({
+    data: units.map((unit) => ({
+      ...unit,
       tenantId,
       variantId: variant.id,
-      serialNumber,
       locationId: locationId ?? null,
     })),
   });
-  res.status(201).json({ created: parsed.data.serialNumbers.length });
+  res.status(201).json({ created: units.length });
 });
 
 // Batches (lots) of a variant, with expiry dates used for FEFO. Stock per batch comes from the ledger.

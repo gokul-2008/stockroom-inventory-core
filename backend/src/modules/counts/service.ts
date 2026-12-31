@@ -1,12 +1,13 @@
 // Roberto C Kakui
 // Cycle count: records actual quantities, compares them with the system and requires manager approval
 // before any stock adjustment is created.
-import type { Prisma } from '@prisma/client';
+import type { Prisma, ProductCategory } from '@prisma/client';
 import { prisma } from '../../config/prisma.js';
 import { type AuthUser, hasRoleAtLocation, type Role } from '../../middleware/auth.js';
 import { conflict, forbidden, notFound, unprocessable } from '../../utils/errors.js';
 import { onHand, recordMovement } from '../stock-ledger-bridge/index.js';
 import { movementKey, type IdempotencyOptions } from '../../utils/idempotency.js';
+import type { Approval } from './reason.js';
 import { computeVariance, initialVarianceStatus } from './variance.js';
 
 // Roles that may count, and roles that may also decide variances and close. The role must be held
@@ -59,12 +60,18 @@ async function lockCount(tx: Tx, tenantId: string, countId: string) {
   await tx.$queryRaw`SELECT id FROM "StockCount" WHERE id = ${countId} AND "tenantId" = ${tenantId} FOR UPDATE`;
 }
 
-export function createCount(user: AuthUser, locationId: string) {
+export function createCount(
+  user: AuthUser,
+  locationId: string,
+  scope: { category?: ProductCategory; brand?: string } = {},
+) {
   return prisma.$transaction(async (tx) => {
     const location = await tx.location.findFirst({ where: { id: locationId, tenantId: user.tenantId } });
     if (!location) throw notFound('Location');
     if (!hasRoleAtLocation(user, locationId, COUNTING_ROLES)) throw forbidden('No access to this location');
-    return tx.stockCount.create({ data: { tenantId: user.tenantId, locationId } });
+    return tx.stockCount.create({
+      data: { tenantId: user.tenantId, locationId, scopeCategory: scope.category, scopeBrand: scope.brand },
+    });
   });
 }
 
@@ -87,8 +94,18 @@ export function recordCountLine(
     if (!hasRoleAtLocation(user, count.locationId, COUNTING_ROLES)) throw forbidden('No access to this location');
     if (count.status !== 'OPEN') throw conflict('Count is not open');
 
-    const variant = await tx.variant.findFirst({ where: { id: input.variantId, tenantId: user.tenantId } });
+    const variant = await tx.variant.findFirst({
+      where: { id: input.variantId, tenantId: user.tenantId },
+      include: { product: true },
+    });
     if (!variant) throw notFound('Variant');
+    const { category, brand } = variant.product;
+    if (
+      (count.scopeCategory && category !== count.scopeCategory) ||
+      (count.scopeBrand && brand?.toLowerCase() !== count.scopeBrand.toLowerCase())
+    ) {
+      throw conflict('This item is not part of the group being counted');
+    }
 
     const expectedQty = await onHand(tx, user.tenantId, variant.id, count.locationId);
     const variance = computeVariance(expectedQty, input.countedQty);
@@ -141,6 +158,7 @@ export function decideVariance(
   countId: string,
   lineId: string,
   decision: 'APPROVED' | 'REJECTED',
+  approval: Approval | undefined,
   opts?: IdempotencyOptions,
 ) {
   return prisma.$transaction(async (tx) => {
@@ -172,7 +190,13 @@ export function decideVariance(
 
     return tx.countLine.update({
       where: { id: line.id },
-      data: { varianceStatus: decision, approvedById: user.id, approvedAt: new Date() },
+      data: {
+        varianceStatus: decision,
+        approvedById: user.id,
+        approvedAt: new Date(),
+        reason: approval?.reason,
+        reasonNote: approval?.note,
+      },
     });
   });
 }
@@ -181,7 +205,7 @@ export function decideVariance(
  * Approves every pending variance of a SUBMITTED count in one transaction: all adjustments are
  * written or none is. Locked like decideVariance, so parallel approvals adjust stock only once.
  */
-export function approveCount(user: AuthUser, countId: string, opts?: IdempotencyOptions) {
+export function approveCount(user: AuthUser, countId: string, approval: Approval, opts?: IdempotencyOptions) {
   return prisma.$transaction(async (tx) => {
     await lockCount(tx, user.tenantId, countId);
     const count = await tx.stockCount.findFirst({
@@ -208,7 +232,13 @@ export function approveCount(user: AuthUser, countId: string, opts?: Idempotency
       });
       await tx.countLine.update({
         where: { id: line.id },
-        data: { varianceStatus: 'APPROVED', approvedById: user.id, approvedAt: new Date() },
+        data: {
+          varianceStatus: 'APPROVED',
+          approvedById: user.id,
+          approvedAt: new Date(),
+          reason: approval.reason,
+          reasonNote: approval.note,
+        },
       });
     }
 

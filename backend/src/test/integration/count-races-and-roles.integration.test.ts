@@ -80,7 +80,7 @@ describe('access for users with several roles (PR #15 concern 2)', () => {
 
     const res = await api.call('POST', `/api/counts/${countId}/lines/${lineId}/decision`, {
       userId: mixed,
-      body: { decision: 'APPROVED' },
+      body: { decision: 'APPROVED', reason: 'MISCOUNT' },
     });
 
     expect(res.status).toBe(403);
@@ -109,7 +109,7 @@ describe('access for users with several roles (PR #15 concern 2)', () => {
 
     const res = await api.call('POST', `/api/counts/${warehouseCount.id}/lines/${warehouseLine.id}/decision`, {
       userId: scopedAdmin,
-      body: { decision: 'APPROVED' },
+      body: { decision: 'APPROVED', reason: 'MISCOUNT' },
     });
 
     expect(res.status).toBe(403);

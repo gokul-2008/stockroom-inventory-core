@@ -99,7 +99,7 @@ describe('/api/v1 fixed addresses', () => {
     const c = await createCompany('V1 approve');
     const id = await submittedCount(c, 7);
 
-    const res = await api.call('POST', `/api/v1/counts/${id}/approve`, { userId: c.adminId });
+    const res = await api.call('POST', `/api/v1/counts/${id}/approve`, { userId: c.adminId, body: { reason: 'MISCOUNT' } });
 
     expect(res.status).toBe(200);
     expect(res.body.lines).toEqual([expect.objectContaining({ variance: -3, varianceStatus: 'APPROVED' })]);
@@ -111,7 +111,7 @@ describe('/api/v1 fixed addresses', () => {
     const id = await submittedCount(c, 7);
 
     const results = await Promise.all(
-      Array.from({ length: 20 }, () => api.call('POST', `/api/v1/counts/${id}/approve`, { userId: c.adminId })),
+      Array.from({ length: 20 }, () => api.call('POST', `/api/v1/counts/${id}/approve`, { userId: c.adminId, body: { reason: 'MISCOUNT' } })),
     );
 
     expect(results.filter((r) => r.status === 200)).toHaveLength(1);
@@ -124,7 +124,7 @@ describe('/api/v1 fixed addresses', () => {
     const other = await createCompany('V1 approve outsider');
     const id = await submittedCount(c, 7);
 
-    const res = await api.call('POST', `/api/v1/counts/${id}/approve`, { userId: other.adminId });
+    const res = await api.call('POST', `/api/v1/counts/${id}/approve`, { userId: other.adminId, body: { reason: 'MISCOUNT' } });
 
     expect(res.status).toBe(404);
     expect(await balance(c, c.storeId)).toBe(10);

@@ -44,7 +44,7 @@ describe('counts', () => {
       Array.from({ length: 20 }, () =>
         api.call('POST', `/api/counts/${countId}/lines/${lineId}/decision`, {
           userId: c.adminId,
-          body: { decision: 'APPROVED' },
+          body: { decision: 'APPROVED', reason: 'MISCOUNT' },
         }),
       ),
     );
@@ -67,7 +67,7 @@ describe('counts', () => {
 
     const res = await api.call('POST', `/api/counts/${countId}/lines/${lineId}/decision`, {
       userId: otherManager,
-      body: { decision: 'APPROVED' },
+      body: { decision: 'APPROVED', reason: 'MISCOUNT' },
     });
 
     expect(res.status).toBe(403);

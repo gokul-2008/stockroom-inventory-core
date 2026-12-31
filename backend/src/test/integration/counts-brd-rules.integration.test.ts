@@ -39,7 +39,7 @@ async function countAtStore(c: Company, countedQty: number, counter = c.adminId)
 }
 
 const decide = (userId: string, countId: string, lineId: string, decision = 'APPROVED') =>
-  api.call('POST', `/api/counts/${countId}/lines/${lineId}/decision`, { userId, body: { decision } });
+  api.call('POST', `/api/counts/${countId}/lines/${lineId}/decision`, { userId, body: { decision, ...(decision === 'APPROVED' && { reason: 'MISCOUNT' }) } });
 
 describe('missing units at a count (rule 6)', () => {
   it('cannot be approved by the store manager, on the line or on the whole count', async () => {
@@ -48,7 +48,7 @@ describe('missing units at a count (rule 6)', () => {
     const manager = await userWith(c, 'WAREHOUSE_MANAGER', c.storeId);
 
     expect((await decide(manager, countId, lineId)).status).toBe(403);
-    expect((await api.call('POST', `/api/v1/counts/${countId}/approve`, { userId: manager })).status).toBe(403);
+    expect((await api.call('POST', `/api/v1/counts/${countId}/approve`, { userId: manager, body: { reason: 'MISCOUNT' } })).status).toBe(403);
     expect(await balance(c, c.storeId)).toBe(10);
   });
 
@@ -66,7 +66,7 @@ describe('missing units at a count (rule 6)', () => {
     const { countId } = await countAtStore(c, 7);
     const admin = await userWith(c, 'ADMIN', c.storeId);
 
-    expect((await api.call('POST', `/api/v1/counts/${countId}/approve`, { userId: admin })).status).toBe(200);
+    expect((await api.call('POST', `/api/v1/counts/${countId}/approve`, { userId: admin, body: { reason: 'MISCOUNT' } })).status).toBe(200);
     expect(await balance(c, c.storeId)).toBe(7);
   });
 

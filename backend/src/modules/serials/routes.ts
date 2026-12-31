@@ -5,12 +5,16 @@ import { z } from 'zod';
 import { requireRole } from '../../middleware/auth.js';
 import { validationError } from '../../utils/errors.js';
 import { param } from '../../utils/params.js';
-import { convertToOpenBox, markDemo, sellUnit } from './service.js';
+import { convertToOpenBox, findUnit, markDemo, sellUnit } from './service.js';
 
 export const serialsRouter = Router();
 
 const reasonSchema = z.object({ reason: z.string().trim().min(1).max(500) });
 const saleSchema = z.object({ billNumber: z.string().trim().min(1).max(60) });
+
+serialsRouter.get('/:serial', async (req, res) => {
+  res.json(await findUnit(req.user!, param(req.params.serial)));
+});
 
 serialsRouter.post('/:serial/demo', requireRole('ADMIN', 'WAREHOUSE_MANAGER'), async (req, res) => {
   res.json(await markDemo(req.user!, param(req.params.serial)));

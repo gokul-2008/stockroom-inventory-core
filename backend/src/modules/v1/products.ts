@@ -20,9 +20,13 @@ productsV1Router.get('/', async (req, res) => {
           OR: [
             { name: contains },
             { variants: { some: { OR: [{ sku: contains }, { barcode: contains }] } } },
-            { variants: { some: { serials: { some: { serialNumber: { equals: search, mode: 'insensitive' } } } } } },
+            ...(['serialNumber', 'imei2', 'makerSerial'] as const).map((field) => ({
+              variants: { some: { serials: { some: { [field]: { equals: search, mode: 'insensitive' as const } } } } },
+            })),
             ...(search.length >= MIN_SERIAL_SUFFIX
-              ? [{ variants: { some: { serials: { some: { serialNumber: { endsWith: search, mode: 'insensitive' as const } } } } } }]
+              ? (['serialNumber', 'imei2'] as const).map((field) => ({
+                  variants: { some: { serials: { some: { [field]: { endsWith: search, mode: 'insensitive' as const } } } } },
+                }))
               : []),
           ],
         }),
