@@ -4,7 +4,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { prisma } from '../../config/prisma.js';
-import { balance, type Company, createCompany, seedStock, startServer, type TestServer } from './helpers.js';
+import { balance, type Company, createCompany, createCounter, seedStock, startServer, type TestServer } from './helpers.js';
 
 let api: TestServer;
 
@@ -26,7 +26,8 @@ async function userWith(c: Company, role: RoleName, locationId: string | null) {
   return user.id;
 }
 
-async function countAtStore(c: Company, countedQty: number, counter = c.adminId) {
+async function countAtStore(c: Company, countedQty: number, by?: string) {
+  const counter = by ?? (await createCounter(c));
   await seedStock(c, c.storeId, 10);
   const count = await api.call('POST', '/api/counts', { userId: counter, body: { locationId: c.storeId } });
   const countId = count.body.id as string;
@@ -99,12 +100,12 @@ describe('blind count (R24)', () => {
     }
   });
 
-  it('shows the difference to a manager only after the count is submitted', async () => {
+  it('stays hidden from a manager who did the counting', async () => {
     const c = await createCompany('Blind manager');
     const manager = await userWith(c, 'WAREHOUSE_MANAGER', c.storeId);
     const { line, submit } = await countAtStore(c, 7, manager);
 
     expect(line.body).not.toHaveProperty('expectedQty');
-    expect(submit.body.lines[0]).toMatchObject({ expectedQty: 10, variance: -3 });
+    expect(submit.body.lines[0]).not.toHaveProperty('expectedQty');
   });
 });

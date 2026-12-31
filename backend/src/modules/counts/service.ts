@@ -33,10 +33,15 @@ async function canApproveShortage(tx: Prisma.TransactionClient, user: AuthUser, 
 async function assertMayDecide(
   tx: Prisma.TransactionClient,
   user: AuthUser,
-  locationId: string,
+  count: { locationId: string; counterIds: string[]; submittedById: string | null },
   variance: number,
   decision: 'APPROVED' | 'REJECTED',
 ) {
+  // R24: reviewing shows the system figure, so it takes someone who did not count.
+  if (count.counterIds.includes(user.id) || count.submittedById === user.id) {
+    throw forbidden('The person who counted cannot review this count');
+  }
+  const { locationId } = count;
   if (decision === 'APPROVED' && variance < 0) {
     if (await canApproveShortage(tx, user, locationId)) return;
     throw forbidden('Missing units need the central store in-charge or an administrator');
@@ -127,6 +132,9 @@ export function recordCountLine(
         varianceStatus: initialVarianceStatus(variance),
       },
     });
+    if (!count.counterIds.includes(user.id)) {
+      await tx.stockCount.update({ where: { id: countId }, data: { counterIds: { push: user.id } } });
+    }
     return blindLine(line);
   });
 }
@@ -144,7 +152,7 @@ export function submitCount(user: AuthUser, countId: string) {
       data: { status: 'SUBMITTED', submittedById: user.id, submittedAt: new Date() },
       include: { lines: true },
     });
-    if (hasRoleAtLocation(user, count.locationId, MANAGING_ROLES)) return submitted;
+    // Submitting is part of counting: the answer never carries the system figure (R24).
     return { ...submitted, lines: submitted.lines.map(blindLine) };
   });
 }
@@ -172,7 +180,7 @@ export function decideVariance(
     await tx.$queryRaw`SELECT id FROM "CountLine" WHERE id = ${lineId} FOR UPDATE`;
     const line = await tx.countLine.findFirst({ where: { id: lineId, countId } });
     if (!line) throw notFound('Count line');
-    await assertMayDecide(tx, user, count.locationId, line.variance, decision);
+    await assertMayDecide(tx, user, count, line.variance, decision);
     if (line.varianceStatus !== 'PENDING') throw conflict(`Variance is already ${line.varianceStatus}`);
 
     if (decision === 'APPROVED' && line.variance !== 0) {
@@ -216,7 +224,7 @@ export function approveCount(user: AuthUser, countId: string, approval: Approval
     if (count.status !== 'SUBMITTED') throw conflict('Count must be submitted before it can be approved');
     if (count.lines.length === 0) throw conflict('There is no variance pending approval');
     for (const line of count.lines) {
-      await assertMayDecide(tx, user, count.locationId, line.variance, 'APPROVED');
+      await assertMayDecide(tx, user, count, line.variance, 'APPROVED');
     }
 
     for (const [index, line] of count.lines.entries()) {
@@ -260,10 +268,14 @@ export function closeCount(user: AuthUser, countId: string) {
   });
 }
 
-/** Submitted counts with their differences, for the people who approve them. */
-export function listSubmittedCounts(tenantId: string) {
+/** Submitted counts with their differences, for reviewers. Never the caller's own counts (R24). */
+export function listSubmittedCounts(user: AuthUser) {
   return prisma.stockCount.findMany({
-    where: { tenantId, status: 'SUBMITTED' },
+    where: {
+      tenantId: user.tenantId,
+      status: 'SUBMITTED',
+      NOT: [{ counterIds: { has: user.id } }, { submittedById: user.id }],
+    },
     include: { location: true, lines: { include: { variant: { include: { product: true } } } } },
     orderBy: { submittedAt: 'desc' },
   });

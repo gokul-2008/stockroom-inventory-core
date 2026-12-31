@@ -22,7 +22,7 @@ const decisionSchema = z.discriminatedUnion('decision', [
 ]);
 
 countsRouter.get('/', requireRole('ADMIN', 'WAREHOUSE_MANAGER'), async (req, res) => {
-  res.json(await listSubmittedCounts(req.user!.tenantId));
+  res.json(await listSubmittedCounts(req.user!));
 });
 
 countsRouter.post('/', requireRole('ADMIN', 'WAREHOUSE_MANAGER', 'PICKER'), async (req, res) => {

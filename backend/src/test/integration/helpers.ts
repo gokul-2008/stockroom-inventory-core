@@ -50,6 +50,15 @@ export async function createCompany(label: string): Promise<Company> {
   };
 }
 
+/** A company-wide picker: counts, so that the admin stays free to review (R24). */
+export async function createCounter(company: Company): Promise<string> {
+  const user = await prisma.user.create({
+    data: { tenantId: company.tenantId, email: `${randomUUID()}@test.local`, name: 'Counter' },
+  });
+  await prisma.userRole.create({ data: { userId: user.id, role: 'PICKER', locationId: null } });
+  return user.id;
+}
+
 /** Puts stock into a location through the same write path the app uses (a RECEIPT movement). */
 export async function seedStock(company: Company, locationId: string, qty: number) {
   await prisma.stockMovement.create({

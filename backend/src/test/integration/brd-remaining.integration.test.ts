@@ -3,7 +3,7 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { prisma } from '../../config/prisma.js';
-import { balance, type Company, createCompany, seedStock, startServer, type TestServer } from './helpers.js';
+import { balance, type Company, createCompany, createCounter, seedStock, startServer, type TestServer } from './helpers.js';
 
 let api: TestServer;
 
@@ -110,14 +110,15 @@ describe('model master', () => {
 });
 
 async function submittedCount(c: Company, countedQty: number) {
+  const counter = await createCounter(c);
   await seedStock(c, c.storeId, 10);
-  const count = await api.call('POST', '/api/counts', { userId: c.adminId, body: { locationId: c.storeId } });
+  const count = await api.call('POST', '/api/counts', { userId: counter, body: { locationId: c.storeId } });
   const countId = count.body.id as string;
   const line = await api.call('POST', `/api/counts/${countId}/lines`, {
-    userId: c.adminId,
+    userId: counter,
     body: { variantId: c.variantId, countedQty },
   });
-  await api.call('POST', `/api/counts/${countId}/submit`, { userId: c.adminId });
+  await api.call('POST', `/api/counts/${countId}/submit`, { userId: counter });
   return { countId, lineId: line.body.id as string };
 }
 
@@ -184,5 +185,20 @@ describe('counts waiting for approval', () => {
     expect(res.body.map((x: { id: string }) => x.id)).toEqual([countId]);
     expect(res.body[0].lines[0]).toMatchObject({ variance: -2 });
     expect((await api.call('GET', '/api/counts?status=SUBMITTED', { userId: picker.id })).status).toBe(403);
+  });
+});
+
+describe('the approval list (R24)', () => {
+  it('leaves out a count the reviewer took part in', async () => {
+    const c = await createCompany('Own count');
+    await seedStock(c, c.storeId, 10);
+    const count = await api.call('POST', '/api/counts', { userId: c.adminId, body: { locationId: c.storeId } });
+    await api.call('POST', `/api/counts/${count.body.id}/lines`, {
+      userId: c.adminId,
+      body: { variantId: c.variantId, countedQty: 8 },
+    });
+    await api.call('POST', `/api/counts/${count.body.id}/submit`, { userId: c.adminId });
+
+    expect((await api.call('GET', '/api/counts', { userId: c.adminId })).body).toEqual([]);
   });
 });

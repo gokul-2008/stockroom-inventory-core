@@ -9,8 +9,11 @@ ALTER TABLE "Serial" ADD COLUMN "condition" "SerialCondition" NOT NULL DEFAULT '
 ALTER TABLE "Serial" ADD CONSTRAINT "Serial_demo_not_sold_check"
   CHECK (NOT ("status" = 'SOLD' AND "condition" = 'DEMO'));
 
+CREATE UNIQUE INDEX IF NOT EXISTS "Serial_tenantId_id_key" ON "Serial"("tenantId", "id");
+
 CREATE TABLE "SerialEvent" (
     "id" TEXT NOT NULL,
+    "tenantId" TEXT NOT NULL,
     "serialId" TEXT NOT NULL,
     "type" "SerialEventType" NOT NULL,
     "reason" TEXT,
@@ -21,7 +24,7 @@ CREATE TABLE "SerialEvent" (
 
 CREATE INDEX "SerialEvent_serialId_idx" ON "SerialEvent"("serialId");
 
-ALTER TABLE "SerialEvent" ADD CONSTRAINT "SerialEvent_serialId_fkey"
-  FOREIGN KEY ("serialId") REFERENCES "Serial"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
-ALTER TABLE "SerialEvent" ADD CONSTRAINT "SerialEvent_actorId_fkey"
-  FOREIGN KEY ("actorId") REFERENCES "User"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+ALTER TABLE "SerialEvent" ADD CONSTRAINT "SerialEvent_tenantId_serialId_fkey"
+  FOREIGN KEY ("tenantId", "serialId") REFERENCES "Serial"("tenantId", "id") ON DELETE RESTRICT ON UPDATE CASCADE;
+ALTER TABLE "SerialEvent" ADD CONSTRAINT "SerialEvent_tenantId_actorId_fkey"
+  FOREIGN KEY ("tenantId", "actorId") REFERENCES "User"("tenantId", "id") ON DELETE RESTRICT ON UPDATE CASCADE;

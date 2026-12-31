@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { prisma } from '../../config/prisma.js';
 import { hashPassword } from '../../modules/auth/password.js';
-import { balance, type Company, createCompany, seedStock, startServer, type TestServer } from './helpers.js';
+import { balance, type Company, createCompany, createCounter, seedStock, startServer, type TestServer } from './helpers.js';
 
 let api: TestServer;
 
@@ -17,14 +17,15 @@ afterAll(async () => {
 });
 
 async function submittedCount(c: Company, countedQty: number) {
+  const counter = await createCounter(c);
   await seedStock(c, c.storeId, 10);
-  const count = await api.call('POST', '/api/v1/counts', { userId: c.adminId, body: { locationId: c.storeId } });
+  const count = await api.call('POST', '/api/v1/counts', { userId: counter, body: { locationId: c.storeId } });
   const id = count.body.id as string;
   await api.call('POST', `/api/v1/counts/${id}/lines`, {
-    userId: c.adminId,
+    userId: counter,
     body: { variantId: c.variantId, countedQty },
   });
-  await api.call('POST', `/api/v1/counts/${id}/submit`, { userId: c.adminId });
+  await api.call('POST', `/api/v1/counts/${id}/submit`, { userId: counter });
   return id;
 }
 
