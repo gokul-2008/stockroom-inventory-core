@@ -3,7 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { prisma } from '../../config/prisma.js';
-import { balance, createCompany, seedStock, startServer, type Company, type TestServer } from './helpers.js';
+import { balance, createCompany, createCounter, seedStock, startServer, type Company, type TestServer } from './helpers.js';
 
 let api: TestServer;
 
@@ -17,13 +17,14 @@ afterAll(async () => {
 
 /** Opens a count at the store, records 7 against a balance of 10 and submits it. */
 async function submittedCountWithVariance(c: Company) {
+  const counter = await createCounter(c);
   await seedStock(c, c.storeId, 10);
-  const count = await api.call('POST', '/api/counts', { userId: c.adminId, body: { locationId: c.storeId } });
+  const count = await api.call('POST', '/api/counts', { userId: counter, body: { locationId: c.storeId } });
   const line = await api.call('POST', `/api/counts/${count.body.id}/lines`, {
-    userId: c.adminId,
+    userId: counter,
     body: { variantId: c.variantId, countedQty: 7 },
   });
-  await api.call('POST', `/api/counts/${count.body.id}/submit`, { userId: c.adminId });
+  await api.call('POST', `/api/counts/${count.body.id}/submit`, { userId: counter });
   return { countId: count.body.id as string, lineId: line.body.id as string };
 }
 
@@ -59,10 +60,14 @@ describe('counts', () => {
   it('refuses a variance decision from a manager of another location', async () => {
     const c = await createCompany('Count access');
     const { countId, lineId } = await submittedCountWithVariance(c);
-    const warehouseManager = await managerAt(c, c.warehouseId);
+    // Another store: the central warehouse manager may approve shortages anywhere (BRD rule 6).
+    const otherStore = await prisma.location.create({
+      data: { tenantId: c.tenantId, type: 'STORE', name: 'Other store', code: `ST-${randomUUID().slice(0, 8)}` },
+    });
+    const otherManager = await managerAt(c, otherStore.id);
 
     const res = await api.call('POST', `/api/counts/${countId}/lines/${lineId}/decision`, {
-      userId: warehouseManager,
+      userId: otherManager,
       body: { decision: 'APPROVED' },
     });
 

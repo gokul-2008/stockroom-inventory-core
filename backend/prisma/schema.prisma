@@ -51,6 +51,18 @@ enum SerialStatus {
   SOLD
 }
 
+enum SerialCondition {
+  SEALED
+  DEMO
+  OPEN_BOX
+}
+
+enum SerialEventType {
+  MARKED_DEMO
+  CONVERTED_OPEN_BOX
+  SOLD
+}
+
 enum MovementType {
   RECEIPT
   TRANSFER_OUT
@@ -128,12 +140,16 @@ model User {
 
   dispatchedTransfers  Transfer[]          @relation("DispatchedBy")
   receivedTransfers    Transfer[]          @relation("ReceivedBy")
+  closedShortfalls     Transfer[]          @relation("ShortfallClosedBy")
+  serialEvents     SerialEvent[]
   countsSubmitted      StockCount[]        @relation("CountSubmittedBy")
   approvedVariances    CountLine[]         @relation("VarianceApprovedBy")
   movements            StockMovement[]
   serviceOrdersCreated ServiceOrder[]      @relation("ServiceOrderCreatedBy")
   serviceOrderEvents   ServiceOrderEvent[]
 
+  // Target for composite foreign keys, so a child row cannot point at another company's user.
+  @@unique([tenantId, id])
   @@index([tenantId])
 }
 
@@ -197,11 +213,14 @@ model Serial {
   variant       Variant        @relation(fields: [variantId], references: [id])
   serialNumber  String
   status        SerialStatus   @default(IN_STOCK)
+  condition     SerialCondition @default(SEALED)
+  events        SerialEvent[]
   locationId    String?
   createdAt     DateTime       @default(now())
   serviceOrders ServiceOrder[]
 
   @@unique([tenantId, serialNumber])
+  @@unique([tenantId, id])
 }
 
 model Transfer {
@@ -220,6 +239,12 @@ model Transfer {
   receivedById          String?
   receivedBy            User?          @relation("ReceivedBy", fields: [receivedById], references: [id])
   receivedAt            DateTime?
+  // Units dispatched but not received. Open while there is a reason and no closing date.
+  shortfallReason       String?
+  shortfallNote         String?
+  shortfallClosedById   String?
+  shortfallClosedBy     User?          @relation("ShortfallClosedBy", fields: [tenantId, shortfallClosedById], references: [tenantId, id], onDelete: Restrict)
+  shortfallClosedAt     DateTime?
   lines                 TransferLine[]
   serviceOrdersOutbound ServiceOrder[] @relation("ServiceOrderOutbound")
   serviceOrdersReturn   ServiceOrder[] @relation("ServiceOrderReturn")
@@ -246,6 +271,8 @@ model StockCount {
   location      Location    @relation(fields: [locationId], references: [id])
   status        CountStatus @default(OPEN)
   createdAt     DateTime    @default(now())
+  // Everyone who entered a quantity. They stay blind and cannot review this count (R24).
+  counterIds    String[]    @default([])
   submittedById String?
   submittedBy   User?       @relation("CountSubmittedBy", fields: [submittedById], references: [id])
   submittedAt   DateTime?
@@ -368,4 +395,19 @@ model ServiceOrderEvent {
   createdAt      DateTime            @default(now())
 
   @@index([serviceOrderId])
+}
+
+/// Who changed a unit, when and why (BRD R10, R30).
+model SerialEvent {
+  id        String          @id @default(cuid())
+  tenantId  String
+  serialId  String
+  serial    Serial          @relation(fields: [tenantId, serialId], references: [tenantId, id], onDelete: Restrict)
+  type      SerialEventType
+  reason    String?
+  actorId   String
+  actor     User            @relation(fields: [tenantId, actorId], references: [tenantId, id], onDelete: Restrict)
+  createdAt DateTime        @default(now())
+
+  @@index([serialId])
 }
