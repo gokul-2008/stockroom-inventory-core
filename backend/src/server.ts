@@ -9,25 +9,28 @@ import { ledgerRouter } from './modules/ledger/routes.js';
 import { organisationRouter } from './modules/organisation/routes.js';
 import { serviceReturnsRouter } from './modules/service-returns/routes.js';
 import { transfersRouter } from './modules/transfers/routes.js';
+import { productsV1Router } from './modules/v1/products.js';
 import { errorHandler } from './utils/errors.js';
 
 export function createApp() {
   const app = express();
   app.use(express.json({ limit: '1mb' }));
 
-  app.get('/health', (_req, res) => {
+  // /api/v1/health is one of the fixed addresses of the BRD (Annexure A.3).
+  app.get(['/health', '/api/v1/health'], (_req, res) => {
     res.json({ ok: true });
   });
 
   // Login is public, so it is mounted before the authentication middleware.
-  app.use('/api/auth', authRouter);
+  app.use(['/api/auth', '/api/v1/auth'], authRouter);
   app.use('/api', authenticate);
   app.use('/api/admin', adminRouter);
   app.use('/api/organisation', organisationRouter);
   app.use('/api/items', itemsRouter);
   app.use('/api/ledger', ledgerRouter);
-  app.use('/api/transfers', transfersRouter);
-  app.use('/api/counts', countsRouter);
+  app.use(['/api/transfers', '/api/v1/transfers'], transfersRouter);
+  app.use(['/api/counts', '/api/v1/counts'], countsRouter);
+  app.use('/api/v1/products', productsV1Router);
   app.use('/api/service-returns', serviceReturnsRouter);
 
   app.use(errorHandler);
