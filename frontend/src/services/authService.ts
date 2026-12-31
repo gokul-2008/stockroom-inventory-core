@@ -136,10 +136,11 @@ function mapBackendRoleToFrontend(backendRole?: string): EmployeeRole {
     case 'WAREHOUSE_MANAGER':
       return 'WAREHOUSE_MANAGER';
     case 'STORE_STAFF':
-      return 'STORE_MANAGER';
+      return 'STORE_STAFF';
     case 'PICKER':
+      return 'PICKER';
     case 'READ_ONLY':
-      return 'INVENTORY_ANALYST';
+      return 'READ_ONLY';
     default:
       return 'INVENTORY_ANALYST';
   }
