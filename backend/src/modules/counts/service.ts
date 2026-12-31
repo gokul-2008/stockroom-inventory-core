@@ -1,6 +1,7 @@
 // Roberto C Kakui
 // Cycle count: records actual quantities, compares them with the system and requires manager approval
 // before any stock adjustment is created.
+import type { Prisma } from '@prisma/client';
 import { prisma } from '../../config/prisma.js';
 import { type AuthUser, hasRoleAtLocation, type Role } from '../../middleware/auth.js';
 import { conflict, forbidden, notFound, unprocessable } from '../../utils/errors.js';
@@ -12,6 +13,41 @@ import { computeVariance, initialVarianceStatus } from './variance.js';
 // at the count's own location (or company-wide), not just somewhere else in the company.
 const COUNTING_ROLES: Role[] = ['ADMIN', 'WAREHOUSE_MANAGER', 'PICKER'];
 const MANAGING_ROLES: Role[] = ['ADMIN', 'WAREHOUSE_MANAGER'];
+
+/**
+ * BRD rule 6: missing units are approved by an administrator or by the central store, never by the
+ * store manager. The central store in-charge is a warehouse manager company-wide or at a warehouse.
+ */
+async function canApproveShortage(tx: Prisma.TransactionClient, user: AuthUser, locationId: string) {
+  if (hasRoleAtLocation(user, locationId, ['ADMIN'])) return true;
+  const managed = user.roles.filter((r) => r.role === 'WAREHOUSE_MANAGER').map((r) => r.locationId);
+  if (managed.includes(null)) return true;
+  const warehouses = await tx.location.count({
+    where: { tenantId: user.tenantId, type: 'WAREHOUSE', id: { in: managed.filter((id) => id !== null) } },
+  });
+  return warehouses > 0;
+}
+
+/** Who may approve or reject one difference. Only approving a shortage follows rule 6. */
+async function assertMayDecide(
+  tx: Prisma.TransactionClient,
+  user: AuthUser,
+  locationId: string,
+  variance: number,
+  decision: 'APPROVED' | 'REJECTED',
+) {
+  if (decision === 'APPROVED' && variance < 0) {
+    if (await canApproveShortage(tx, user, locationId)) return;
+    throw forbidden('Missing units need the central store in-charge or an administrator');
+  }
+  if (!hasRoleAtLocation(user, locationId, MANAGING_ROLES)) throw forbidden('No access to this location');
+}
+
+/** What the person counting may see of a line: never the system figure (R24). */
+function blindLine(line: { id: string; countId: string; variantId: string; countedQty: number }) {
+  const { id, countId, variantId, countedQty } = line;
+  return { id, countId, variantId, countedQty };
+}
 
 type Tx = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
 
@@ -57,7 +93,7 @@ export function recordCountLine(
     const expectedQty = await onHand(tx, user.tenantId, variant.id, count.locationId);
     const variance = computeVariance(expectedQty, input.countedQty);
 
-    return tx.countLine.upsert({
+    const line = await tx.countLine.upsert({
       where: { countId_variantId: { countId, variantId: variant.id } },
       create: {
         countId,
@@ -74,6 +110,7 @@ export function recordCountLine(
         varianceStatus: initialVarianceStatus(variance),
       },
     });
+    return blindLine(line);
   });
 }
 
@@ -85,11 +122,13 @@ export function submitCount(user: AuthUser, countId: string) {
     if (!count) throw notFound('Count');
     if (!hasRoleAtLocation(user, count.locationId, COUNTING_ROLES)) throw forbidden('No access to this location');
     if (count.status !== 'OPEN') throw conflict('Count has already been submitted');
-    return tx.stockCount.update({
+    const submitted = await tx.stockCount.update({
       where: { id: count.id },
       data: { status: 'SUBMITTED', submittedById: user.id, submittedAt: new Date() },
       include: { lines: true },
     });
+    if (hasRoleAtLocation(user, count.locationId, MANAGING_ROLES)) return submitted;
+    return { ...submitted, lines: submitted.lines.map(blindLine) };
   });
 }
 
@@ -109,13 +148,13 @@ export function decideVariance(
     await lockCount(tx, user.tenantId, countId);
     const count = await tx.stockCount.findFirst({ where: { id: countId, tenantId: user.tenantId } });
     if (!count) throw notFound('Count');
-    if (!hasRoleAtLocation(user, count.locationId, MANAGING_ROLES)) throw forbidden('No access to this location');
     if (count.status !== 'SUBMITTED') throw conflict('Count must be submitted before variances can be decided');
 
     // Locks the line: two simultaneous decisions must not both see PENDING and adjust stock twice.
     await tx.$queryRaw`SELECT id FROM "CountLine" WHERE id = ${lineId} FOR UPDATE`;
     const line = await tx.countLine.findFirst({ where: { id: lineId, countId } });
     if (!line) throw notFound('Count line');
+    await assertMayDecide(tx, user, count.locationId, line.variance, decision);
     if (line.varianceStatus !== 'PENDING') throw conflict(`Variance is already ${line.varianceStatus}`);
 
     if (decision === 'APPROVED' && line.variance !== 0) {
@@ -150,9 +189,11 @@ export function approveCount(user: AuthUser, countId: string, opts?: Idempotency
       include: { lines: { where: { varianceStatus: 'PENDING' }, orderBy: { id: 'asc' } } },
     });
     if (!count) throw notFound('Count');
-    if (!hasRoleAtLocation(user, count.locationId, MANAGING_ROLES)) throw forbidden('No access to this location');
     if (count.status !== 'SUBMITTED') throw conflict('Count must be submitted before it can be approved');
     if (count.lines.length === 0) throw conflict('There is no variance pending approval');
+    for (const line of count.lines) {
+      await assertMayDecide(tx, user, count.locationId, line.variance, 'APPROVED');
+    }
 
     for (const [index, line] of count.lines.entries()) {
       await recordMovement(tx, {

@@ -16,12 +16,12 @@ afterAll(async () => {
 });
 
 /** Opens a count at the store, records 7 against a balance of 10 (variance -3) and leaves it OPEN. */
-async function openCountWithVariance(c: Company) {
+async function openCountWithVariance(c: Company, countedQty = 7) {
   await seedStock(c, c.storeId, 10);
   const count = await api.call('POST', '/api/counts', { userId: c.adminId, body: { locationId: c.storeId } });
   const line = await api.call('POST', `/api/counts/${count.body.id}/lines`, {
     userId: c.adminId,
-    body: { variantId: c.variantId, countedQty: 7 },
+    body: { variantId: c.variantId, countedQty },
   });
   return { countId: count.body.id as string, lineId: line.body.id as string };
 }
@@ -70,7 +70,8 @@ describe('count submit and close under concurrency (PR #15 concern 1)', () => {
 describe('access for users with several roles (PR #15 concern 2)', () => {
   it('a manager of the warehouse who is only a picker in the store cannot decide variances in the store', async () => {
     const c = await createCompany('Mixed roles');
-    const { countId, lineId } = await openCountWithVariance(c);
+    // Extra units (13 against 10): a shortage would be the central store's to approve (BRD rule 6).
+    const { countId, lineId } = await openCountWithVariance(c, 13);
     await api.call('POST', `/api/counts/${countId}/submit`, { userId: c.adminId });
     const mixed = await userWithRoles(c, [
       { role: 'WAREHOUSE_MANAGER', locationId: c.warehouseId },

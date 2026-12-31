@@ -59,10 +59,14 @@ describe('counts', () => {
   it('refuses a variance decision from a manager of another location', async () => {
     const c = await createCompany('Count access');
     const { countId, lineId } = await submittedCountWithVariance(c);
-    const warehouseManager = await managerAt(c, c.warehouseId);
+    // Another store: the central warehouse manager may approve shortages anywhere (BRD rule 6).
+    const otherStore = await prisma.location.create({
+      data: { tenantId: c.tenantId, type: 'STORE', name: 'Other store', code: `ST-${randomUUID().slice(0, 8)}` },
+    });
+    const otherManager = await managerAt(c, otherStore.id);
 
     const res = await api.call('POST', `/api/counts/${countId}/lines/${lineId}/decision`, {
-      userId: warehouseManager,
+      userId: otherManager,
       body: { decision: 'APPROVED' },
     });
 
