@@ -10,6 +10,7 @@ import { organisationRouter } from './modules/organisation/routes.js';
 import { serviceReturnsRouter } from './modules/service-returns/routes.js';
 import { transfersRouter } from './modules/transfers/routes.js';
 import { productsV1Router } from './modules/v1/products.js';
+import { stockV1Router } from './modules/v1/stock.js';
 import { errorHandler } from './utils/errors.js';
 
 export function createApp() {
@@ -31,6 +32,7 @@ export function createApp() {
   app.use(['/api/transfers', '/api/v1/transfers'], transfersRouter);
   app.use(['/api/counts', '/api/v1/counts'], countsRouter);
   app.use('/api/v1/products', productsV1Router);
+  app.use('/api/v1/stock', stockV1Router);
   app.use('/api/service-returns', serviceReturnsRouter);
 
   app.use(errorHandler);
