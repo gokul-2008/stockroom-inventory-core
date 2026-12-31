@@ -1,6 +1,6 @@
-import React, { useMemo, useState } from 'react';
+﻿import React, { useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { Check, PackageCheck } from 'lucide-react';
+import { AlertTriangle, Check, PackageCheck } from 'lucide-react';
 import {
   useLocations,
   useProducts,
@@ -9,6 +9,7 @@ import {
 } from '../../hooks/useInventoryData';
 import { useAppContext } from '../../context/AppContext';
 import { inventoryService } from '../../services/inventoryService';
+import { IS_MOCK_ADAPTER_ACTIVE } from '../../services/apiClient';
 import { MEDIA_ASSETS } from '../../data/sampleData';
 import type { DeviceCondition, ReceivingLineInput } from '../../types/inventory';
 import { StatusTag } from '../../components/common/StatusTag';
@@ -242,6 +243,18 @@ export const ReceivingPage: React.FC = () => {
         ]}
       />
 
+      {!IS_MOCK_ADAPTER_ACTIVE && (
+        <div className="flex items-start gap-3 rounded-md border border-[#D5A52E]/45 bg-[#D5A52E]/12 p-4 text-xs text-[#20232C]">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#7A590D]" />
+          <div>
+            <p className="font-semibold text-[#7A590D]">Backend Integration Pending</p>
+            <p className="mt-0.5 text-[#5B635E]">
+              Receiving API endpoints are not currently registered in the backend server (<code className="font-mono text-xs">gokul-2008/stockroom-inventory-core</code>). Inbound receiving workflows remain isolated pending backend deployment. Switch to development adapter mode (<code className="font-mono text-xs">VITE_USE_MOCK_ADAPTER=true</code>) to simulate dock operations offline.
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* PO Selection & Receiving Workbench */}
       <section className="rounded-md border border-[#DDDCD2] bg-[#FCFBF8] p-5">
         <div className="mb-5 grid grid-cols-1 gap-2 rounded-md border border-[#DDDCD2] bg-[#F5F2EA]/70 p-2.5 sm:grid-cols-3">
@@ -273,7 +286,7 @@ export const ReceivingPage: React.FC = () => {
             >
               {purchaseOrders.map((po) => (
                 <option key={po.id} value={po.id}>
-                  {po.poNumber} · {po.supplierName} ({po.status.replace(/_/g, ' ')})
+                  {po.poNumber} ┬╖ {po.supplierName} ({po.status.replace(/_/g, ' ')})
                 </option>
               ))}
             </select>
@@ -290,7 +303,7 @@ export const ReceivingPage: React.FC = () => {
             >
               {warehouses.map((w) => (
                 <option key={w.id} value={w.id}>
-                  {w.code} · {w.name.replace(' (Sample)', '')}
+                  {w.code} ┬╖ {w.name.replace(' (Sample)', '')}
                 </option>
               ))}
             </select>
@@ -480,7 +493,7 @@ export const ReceivingPage: React.FC = () => {
             ) : (
               <div className="space-y-4 rounded-md border border-[#176B52]/35 bg-[#36A6A0]/8 p-4 text-xs">
                 <h3 className="font-display text-sm font-semibold text-[#20232C]">
-                  Receiving Summary Confirmation · {activePo.poNumber}
+                  Receiving Summary Confirmation ┬╖ {activePo.poNumber}
                 </h3>
                 <p className="text-[#5B635E]">
                   Destination: <span className="font-medium text-[#20232C]">{locationName(warehouseId)}</span>
@@ -498,7 +511,7 @@ export const ReceivingPage: React.FC = () => {
                           </span>
                         </div>
                         <div className="font-mono tabular-nums">
-                          Received: <strong className="text-[#176B52]">{draft.receivedQty}</strong> · Damaged:{' '}
+                          Received: <strong className="text-[#176B52]">{draft.receivedQty}</strong> ┬╖ Damaged:{' '}
                           <strong className="text-[#AD2F31]">{draft.damagedQty}</strong>
                         </div>
                       </div>
@@ -548,10 +561,10 @@ export const ReceivingPage: React.FC = () => {
       <Modal
         open={Boolean(selectedGrn)}
         onClose={() => setSelectedGrn(null)}
-        title={`Goods Receipt Note · ${selectedGrn?.grnReference || ''}`}
+        title={`Goods Receipt Note ┬╖ ${selectedGrn?.grnReference || ''}`}
         subtitle={
           selectedGrn
-            ? `${selectedGrn.poNumber} · ${locationName(selectedGrn.warehouseId)} · Received by ${selectedGrn.receivedByEmployeeName}`
+            ? `${selectedGrn.poNumber} ┬╖ ${locationName(selectedGrn.warehouseId)} ┬╖ Received by ${selectedGrn.receivedByEmployeeName}`
             : undefined
         }
         size="lg"

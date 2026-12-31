@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+﻿import React, { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { BookOpen, Boxes, Lock, Search } from 'lucide-react';
 import {
@@ -50,8 +50,13 @@ export const InventoryPage: React.FC = () => {
     () => new Set(locations.map((l) => l.id)),
     [locations],
   );
-  const { data: allBalances = [], isLoading: loadingBalances } = useInventoryBalances();
+  const [locationFilter, setLocationFilter] = useState<string>(
+    activeLocationId === 'ALL' ? 'ALL' : activeLocationId,
+  );
+  const { data: allBalances = [], isLoading: loadingBalances } = useInventoryBalances(locationFilter);
   const { data: allMovements = [], isLoading: loadingMovements } = useStockMovements();
+  const { data: devices = [] } = useSerializedDevices();
+
   const balances = useMemo(
     () =>
       tier === 'ADMIN'
@@ -66,15 +71,11 @@ export const InventoryPage: React.FC = () => {
         : allMovements.filter((m) => permittedLocationIds.has(m.locationId)),
     [tier, allMovements, permittedLocationIds],
   );
-  const { data: devices = [] } = useSerializedDevices();
 
   const [viewMode, setViewMode] = useState<'PRODUCT' | 'LOCATION' | 'LEDGER'>(
     tabParam === 'ledger' ? 'LEDGER' : 'PRODUCT',
   );
   const [searchTerm, setSearchTerm] = useState('');
-  const [locationFilter, setLocationFilter] = useState<string>(
-    activeLocationId === 'ALL' ? 'ALL' : activeLocationId,
-  );
   const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [movementTypeFilter, setMovementTypeFilter] = useState<string>('ALL');
@@ -476,7 +477,7 @@ export const InventoryPage: React.FC = () => {
             ? 'Transaction-Driven Stock Ledger Accounting'
             : 'Organized Warehouse Shelves & Branch Stock Pools'
         }
-        description="Every physical unit across Zenmark Digital’s central hub and eight retail branches is segmented into Available Saleable, Reserved, Demo Stock, In-Transit, and Damaged custody pools."
+        description="Every physical unit across Zenmark DigitalΓÇÖs central hub and eight retail branches is segmented into Available Saleable, Reserved, Demo Stock, In-Transit, and Damaged custody pools."
         accentHex={viewMode === 'LEDGER' ? '#5946B8' : '#3457D5'}
         metrics={[
           { label: 'Active SKU-Location Rows', value: formatNumber(filteredLocationBalances.length), accentClass: 'text-[#3457D5]' },
@@ -575,7 +576,7 @@ export const InventoryPage: React.FC = () => {
                 </option>
                 {locations.map((l) => (
                   <option key={l.id} value={l.id}>
-                    {l.code} · {l.name.replace(' (Sample)', '')}
+                    {l.code} ┬╖ {l.name.replace(' (Sample)', '')}
                   </option>
                 ))}
               </select>
@@ -712,7 +713,7 @@ export const InventoryPage: React.FC = () => {
           inspectedVariantId
             ? `${
                 balances.find((b) => b.variantId === inspectedVariantId)?.sku || ''
-              } · Read-only operational snapshot`
+              } ┬╖ Read-only operational snapshot`
             : undefined
         }
         size="xl"
@@ -769,10 +770,10 @@ export const InventoryPage: React.FC = () => {
                     <div key={m.id} className="flex items-center justify-between gap-2 px-3 py-2.5">
                       <div>
                         <p className="font-mono font-medium text-[#20232C]">
-                          {m.movementRef} · {m.referenceId} ({locationName(m.locationId)})
+                          {m.movementRef} ┬╖ {m.referenceId} ({locationName(m.locationId)})
                         </p>
                         <p className="text-xs text-[#5B635E]">
-                          {m.notes} · {m.responsibleEmployeeName}
+                          {m.notes} ┬╖ {m.responsibleEmployeeName}
                         </p>
                       </div>
                       <span
@@ -794,7 +795,7 @@ export const InventoryPage: React.FC = () => {
       <Modal
         open={Boolean(inspectedMovement)}
         onClose={() => setInspectedMovement(null)}
-        title={`Ledger Entry · ${inspectedMovement?.movementRef || ''}`}
+        title={`Ledger Entry ┬╖ ${inspectedMovement?.movementRef || ''}`}
         subtitle="Posted stock ledger entries are immutable audit records."
         size="md"
       >

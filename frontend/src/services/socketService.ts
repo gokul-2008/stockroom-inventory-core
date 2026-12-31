@@ -11,7 +11,10 @@ export type SocketConnectionState =
 type EventListener = (event: RealtimeEvent) => void;
 type StatusListener = (status: SocketConnectionState) => void;
 
-const SOCKET_URL = import.meta.env.VITE_SOCKET_URL || 'http://localhost:4000';
+const env = (typeof import.meta !== 'undefined' && import.meta.env)
+  ? (import.meta.env as Record<string, string | undefined>)
+  : {};
+const SOCKET_URL = env.VITE_SOCKET_URL || 'http://localhost:4000';
 
 class SocketService {
   private socket: Socket | null = null;

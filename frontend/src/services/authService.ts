@@ -129,6 +129,23 @@ function normalizeSession(raw: AuthSession): AuthSession {
   };
 }
 
+function mapBackendRoleToFrontend(backendRole?: string): EmployeeRole {
+  switch (backendRole) {
+    case 'ADMIN':
+      return 'OPERATIONS_ADMIN';
+    case 'WAREHOUSE_MANAGER':
+      return 'WAREHOUSE_MANAGER';
+    case 'STORE_STAFF':
+      return 'STORE_STAFF';
+    case 'PICKER':
+      return 'PICKER';
+    case 'READ_ONLY':
+      return 'READ_ONLY';
+    default:
+      return 'INVENTORY_ANALYST';
+  }
+}
+
 export const authService = {
   getStoredSession(): AuthSession | null {
     try {
@@ -198,12 +215,23 @@ export const authService = {
       return this.getStoredSession();
     }
     try {
-      const response = await apiClient.get<AuthSession['user']>('/auth/me');
+      const response = await apiClient.get<any>('/auth/me');
+      const res = response.data;
       const existing = this.getStoredSession();
       if (!existing) return null;
+      const mappedUser: AuthSession['user'] = {
+        ...existing.user,
+        id: res.id || existing.user.id,
+        fullName: res.fullName || res.name || existing.user.fullName,
+        email: res.email || existing.user.email,
+        role: mapBackendRoleToFrontend(res.role || existing.user.role),
+        companyId: res.companyId || res.tenantId || existing.user.companyId,
+        primaryLocationId: res.primaryLocationId || existing.user.primaryLocationId,
+        assignedLocationIds: res.assignedLocationIds || existing.user.assignedLocationIds,
+      };
       const updated = normalizeSession({
         ...existing,
-        user: response.data,
+        user: mappedUser,
       });
       this.persistSession(updated);
       return updated;
@@ -216,11 +244,28 @@ export const authService = {
   async login(credentials: LoginCredentials): Promise<AuthSession> {
     if (!IS_MOCK_ADAPTER_ACTIVE) {
       // Never send role selection from client; backend returns authoritative assigned role & scope.
-      const response = await apiClient.post<AuthSession>('/auth/login', {
+      const response = await apiClient.post<any>('/auth/login', {
         email: credentials.email.trim(),
         password: credentials.password,
       });
-      const normalized = normalizeSession(response.data);
+      const backendRes = response.data;
+      const mappedUser: AuthSession['user'] = {
+        id: backendRes.user?.id || 'emp-backend-user',
+        fullName: backendRes.user?.fullName || backendRes.user?.name || 'StockRoom Operator',
+        email: backendRes.user?.email || credentials.email.trim(),
+        role: mapBackendRoleToFrontend(backendRes.user?.role),
+        companyId: backendRes.user?.companyId || backendRes.user?.tenantId || 'comp-zenmark',
+        primaryLocationId: backendRes.user?.primaryLocationId || 'loc-cwh-01',
+        assignedLocationIds: backendRes.user?.assignedLocationIds || ['loc-cwh-01'],
+      };
+      const sessionPayload: AuthSession = {
+        token: backendRes.token,
+        user: mappedUser,
+        isDevelopmentAdapter: false,
+        rememberSession: credentials.rememberSession,
+        expiresAt: backendRes.expiresAt || new Date(Date.now() + (credentials.rememberSession ? 7 : 1) * 24 * 60 * 60 * 1000).toISOString(),
+      };
+      const normalized = normalizeSession(sessionPayload);
       this.persistSession(normalized);
       return normalized;
     }
