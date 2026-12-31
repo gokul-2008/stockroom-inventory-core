@@ -1,7 +1,7 @@
-import React, { useMemo, useState } from 'react';
+﻿import React, { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { Check, ClipboardCheck, Plus, X } from 'lucide-react';
+import { AlertTriangle, Check, ClipboardCheck, Plus, X } from 'lucide-react';
 import {
   useEmployees,
   useInventoryBalances,
@@ -11,6 +11,7 @@ import {
 } from '../../hooks/useInventoryData';
 import { useAppContext } from '../../context/AppContext';
 import { inventoryService } from '../../services/inventoryService';
+import { IS_MOCK_ADAPTER_ACTIVE } from '../../services/apiClient';
 import { getDashboardTier, getPermittedLocations } from '../../auth/rbac';
 import type { StockCount } from '../../types/inventory';
 import { DataTable, ColumnDef } from '../../components/common/DataTable';
@@ -259,6 +260,18 @@ export const StockCountsPage: React.FC = () => {
         }
       />
 
+      {!IS_MOCK_ADAPTER_ACTIVE && (
+        <div className="flex items-start gap-3 rounded-md border border-[#3457D5]/45 bg-[#3457D5]/10 p-4 text-xs text-[#20232C]">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#3457D5]" />
+          <div>
+            <p className="font-semibold text-[#3457D5]">Stock Count Listing Endpoint Unavailable in Backend API</p>
+            <p className="mt-0.5 text-[#5B635E]">
+              The backend API (<code className="font-mono text-xs">/api/counts</code>) supports creating counts, recording lines, submitting, and deciding variances, but does not provide a <code className="font-mono text-xs">GET /api/counts</code> listing endpoint. Existing count sheets are listed locally or in development adapter mode.
+            </p>
+          </div>
+        </div>
+      )}
+
       <ModuleVisualBanner
         imageSrc={MEDIA_ASSETS.operations.stockCountAudit}
         imageAlt="Warehouse operator scanning shelved cartons during cycle count verification"
@@ -355,7 +368,7 @@ export const StockCountsPage: React.FC = () => {
             >
               {locations.map((l) => (
                 <option key={l.id} value={l.id}>
-                  {l.code} · {l.name.replace(' (Sample)', '')}
+                  {l.code} ┬╖ {l.name.replace(' (Sample)', '')}
                 </option>
               ))}
             </select>
@@ -435,10 +448,10 @@ export const StockCountsPage: React.FC = () => {
       <Modal
         open={Boolean(activeCount)}
         onClose={() => setActiveCount(null)}
-        title={`Stock Count · ${activeCount?.countRef || ''}`}
+        title={`Stock Count ┬╖ ${activeCount?.countRef || ''}`}
         subtitle={
           activeCount
-            ? `${locationName(activeCount.locationId)} · Assigned to ${activeCount.assignedEmployeeName}`
+            ? `${locationName(activeCount.locationId)} ┬╖ Assigned to ${activeCount.assignedEmployeeName}`
             : undefined
         }
         size="xl"
@@ -456,7 +469,7 @@ export const StockCountsPage: React.FC = () => {
               </div>
               {activeCount.approvedByName && (
                 <span className="font-mono text-xs text-[#5B635E]">
-                  {activeCount.status} by {activeCount.approvedByName} ·{' '}
+                  {activeCount.status} by {activeCount.approvedByName} ┬╖{' '}
                   {activeCount.approvedAt ? formatDateTime(activeCount.approvedAt) : ''}
                 </span>
               )}
@@ -513,7 +526,7 @@ export const StockCountsPage: React.FC = () => {
                             />
                           ) : (
                             <span className="font-mono font-semibold tabular-nums">
-                              {line.physicalQty ?? '—'}
+                              {line.physicalQty ?? 'ΓÇö'}
                             </span>
                           )}
                         </td>
@@ -542,7 +555,7 @@ export const StockCountsPage: React.FC = () => {
                               className="h-8 w-full min-w-[200px] rounded-md border border-[#DDDCD2] bg-[#F5F2EA] px-2.5 text-xs focus:border-[#5946B8] focus:outline-none"
                             />
                           ) : (
-                            <span className="text-[#5B635E]">{line.reason || '—'}</span>
+                            <span className="text-[#5B635E]">{line.reason || 'ΓÇö'}</span>
                           )}
                         </td>
                       </tr>
