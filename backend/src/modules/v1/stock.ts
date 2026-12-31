@@ -25,7 +25,7 @@ stockV1Router.get('/', async (req, res) => {
   const variantIds = product.variants.map((v) => v.id);
 
   // One snapshot: a receipt between the two queries must not count the same units twice.
-  const [locations, balances, travelling, short] = await prisma.$transaction(
+  const [locations, balances, travelling, short, demos] = await prisma.$transaction(
     async (tx) => [
       await tx.location.findMany({ where: { tenantId }, orderBy: { name: 'asc' } }),
       await tx.stockMovement.groupBy({
@@ -44,6 +44,10 @@ stockV1Router.get('/', async (req, res) => {
         },
         select: { qtyDispatched: true, qtyReceived: true, transfer: { select: { toLocationId: true } } },
       }),
+      await tx.serial.findMany({
+        where: { tenantId, variantId: { in: variantIds }, condition: 'DEMO', status: 'IN_STOCK' },
+        select: { locationId: true },
+      }),
     ] as const,
     { isolationLevel: 'RepeatableRead' },
   );
@@ -55,12 +59,17 @@ stockV1Router.get('/', async (req, res) => {
     const variants = balances
       .filter((b) => b.locationId === location.id)
       .map((b) => ({ variantId: b.variantId, onHand: b._sum.qty ?? 0 }));
+    const onHand = variants.reduce((sum, v) => sum + v.onHand, 0);
+    // Demo units are held but are not for sale (R31).
+    const demo = demos.filter((unit) => unit.locationId === location.id).length;
     return {
       locationId: location.id,
       code: location.code,
       name: location.name,
       type: location.type,
-      onHand: variants.reduce((sum, v) => sum + v.onHand, 0),
+      onHand,
+      demo,
+      sellable: location.type === 'SERVICE_CENTRE' ? 0 : onHand - demo,
       incoming: travelling
         .filter((line) => line.transfer.toLocationId === location.id)
         .reduce((sum, line) => sum + line.qtyDispatched, 0),

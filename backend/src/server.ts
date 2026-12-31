@@ -7,6 +7,7 @@ import { countsRouter } from './modules/counts/routes.js';
 import { itemsRouter } from './modules/items/routes.js';
 import { ledgerRouter } from './modules/ledger/routes.js';
 import { organisationRouter } from './modules/organisation/routes.js';
+import { serialsRouter } from './modules/serials/routes.js';
 import { serviceReturnsRouter } from './modules/service-returns/routes.js';
 import { transfersRouter } from './modules/transfers/routes.js';
 import { productsV1Router } from './modules/v1/products.js';
@@ -34,6 +35,7 @@ export function createApp() {
   app.use('/api/v1/products', productsV1Router);
   app.use('/api/v1/stock', stockV1Router);
   app.use('/api/service-returns', serviceReturnsRouter);
+  app.use('/api/serials', serialsRouter);
 
   app.use(errorHandler);
   return app;
