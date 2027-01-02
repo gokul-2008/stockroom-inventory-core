@@ -1,9 +1,13 @@
 import { deflateRawSync } from 'node:zlib';
 import { describe, expect, it, vi } from 'vitest';
-import type { Tx } from '../stock-ledger-bridge/index.js';
+import type { MovementInput, Tx } from '../stock-ledger-bridge/index.js';
+import { HttpError } from '../../utils/errors.js';
 import {
   InMemoryDeduplicationStore,
   computeFileHash,
+  executeImportJob,
+  variantLookupKey,
+  type ExistingMovementRecord,
   type ImportJobPayload,
   type LedgerBridgePort,
 } from './loader.js';
@@ -139,6 +143,31 @@ function makeSampleWorkbook(): Buffer {
   ]);
 }
 
+function makeMultiRowWorkbook(rowCount: number): Buffer {
+  const rows: string[][] = [[...STOCK_COLUMNS]];
+  for (let i = 0; i < rowCount; i += 1) {
+    rows.push([
+      `Accessory Model ${i + 1}`,
+      'Volta',
+      'Accessory',
+      '499',
+      '2',
+      '0',
+      '0',
+      '0',
+      '0',
+      '0',
+      '0',
+      '0',
+      '1',
+      '',
+      '',
+      '',
+    ]);
+  }
+  return buildXlsxBuffer(rows);
+}
+
 function makePayload(workbookBuffer: Buffer, overrides: Partial<ImportJobPayload> = {}): ImportJobPayload {
   return {
     jobId: overrides.jobId ?? 'job-1',
@@ -148,6 +177,8 @@ function makePayload(workbookBuffer: Buffer, overrides: Partial<ImportJobPayload
     fileHash: overrides.fileHash ?? computeFileHash(workbookBuffer),
     workbookBuffer,
     locationMap: overrides.locationMap ?? { Q_HZ: 'loc-hz', Q_CS: 'loc-cs' },
+    variantMap: overrides.variantMap,
+    preloadVariants: overrides.preloadVariants,
     variantResolver: overrides.variantResolver ?? (() => 'var-1'),
   };
 }
@@ -224,55 +255,205 @@ describe('imports redis config, queue, worker and deduplication', () => {
     expect(result!.rows.find((r) => r.rowNumber === 6)?.reason).toContain('Q_AM');
   });
 
-  it('retries transient failures up to maxAttempts and marks permanent failures as FAILED', async () => {
-    const buf = makeSampleWorkbook();
-    let callCount = 0;
-    const ledger: LedgerBridgePort = {
-      recordMovement: vi.fn().mockImplementation(async () => {
-        callCount += 1;
-        if (callCount <= 2) throw new Error('Transient DB timeout');
-        return { id: 'mov-ok' };
-      }),
+  it('processes imports larger than one chunk with explicit transaction options and preloaded variants', async () => {
+    const buf = makeMultiRowWorkbook(120);
+    const variantMap = new Map<string, string>();
+    for (let i = 0; i < 120; i += 1) {
+      variantMap.set(variantLookupKey('Volta', `Accessory Model ${i + 1}`), `var-${i + 1}`);
+    }
+    const preloadVariants = vi.fn().mockResolvedValue(variantMap);
+    const recordMovements = vi.fn().mockResolvedValue([]);
+    const txOptionsCalls: Array<unknown> = [];
+    const runInTransaction = async <T>(
+      fn: (tx: Tx) => Promise<T>,
+      options?: { timeout?: number; maxWait?: number },
+    ): Promise<T> => {
+      txOptionsCalls.push(options);
+      return fn({} as Tx);
     };
-    const dedupStore = new InMemoryDeduplicationStore();
-    const queue = new InMemoryImportQueue(
+
+    const result = await executeImportJob(
+      makePayload(buf, { preloadVariants, variantResolver: undefined }),
       {
-        dedupStore,
-        ledger,
-        runInTransaction: async (fn) => fn({} as Tx),
+        dedupStore: new InMemoryDeduplicationStore(),
+        ledger: { recordMovement: vi.fn(), recordMovements },
+        runInTransaction,
+        chunking: { maxRowsPerChunk: 50, maxMovementsPerChunk: 150 },
       },
-      { attempts: 3 },
     );
 
-    await queue.enqueue(makePayload(buf, { jobId: 'retry-job' }));
+    // 120 rows -> 3 chunks (50, 50, 20), each with explicit timeout & maxWait
+    expect(preloadVariants).toHaveBeenCalledTimes(1);
+    expect(txOptionsCalls).toHaveLength(3);
+    expect(txOptionsCalls[0]).toEqual({
+      timeout: 30_000,
+      maxWait: 5_000,
+    });
+    expect(recordMovements).toHaveBeenCalledTimes(3);
+    expect(result.totalRows).toBe(120);
+    expect(result.loadedCount).toBe(120);
+    expect(result.rows.map((r) => r.rowNumber)).toEqual(
+      Array.from({ length: 120 }, (_, i) => i + 2),
+    );
+  });
 
-    // Attempt 1 fails -> re-queued
+  it('skips existing exact-match idempotency keys without duplicate stock changes', async () => {
+    const buf = makeSampleWorkbook();
+    const fileHash = computeFileHash(buf);
+    const existingKey = `import:tenant-1:${fileHash}:2:Q_HZ`;
+    const recordMovements = vi.fn().mockResolvedValue([]);
+
+    const result = await executeImportJob(makePayload(buf, { fileHash }), {
+      dedupStore: new InMemoryDeduplicationStore(),
+      ledger: { recordMovement: vi.fn(), recordMovements },
+      runInTransaction: async (fn) => fn({} as Tx),
+      findExistingMovements: async () => [
+        {
+          idempotencyKey: existingKey,
+          variantId: 'var-1',
+          locationId: 'loc-hz',
+          qty: 5,
+          type: 'RECEIPT',
+        },
+      ],
+    });
+
+    expect(result.status).toBe('COMPLETED');
+    expect(result.totalRows).toBe(5);
+    expect(result.unprocessedCount).toBe(0);
+    expect(recordMovements).toHaveBeenCalledTimes(1);
+    const insertedInputs = recordMovements.mock.calls[0][1] as MovementInput[];
+    expect(insertedInputs).toHaveLength(2);
+    expect(insertedInputs.map((m) => m.idempotencyKey)).not.toContain(existingKey);
+    // Row 2 has 2 cumulative committed movements (1 skipped exact match + 1 newly inserted)
+    expect(result.rows.find((r) => r.rowNumber === 2)?.movementsCreated).toBe(2);
+  });
+
+  it('fails safely when an existing idempotency key has conflicting movement data', async () => {
+    const buf = makeSampleWorkbook();
+    const fileHash = computeFileHash(buf);
+    const existingKey = `import:tenant-1:${fileHash}:2:Q_HZ`;
+
+    await expect(
+      executeImportJob(makePayload(buf, { fileHash }), {
+        dedupStore: new InMemoryDeduplicationStore(),
+        ledger: { recordMovement: vi.fn(), recordMovements: vi.fn() },
+        runInTransaction: async (fn) => fn({} as Tx),
+        findExistingMovements: async () => [
+          {
+            idempotencyKey: existingKey,
+            variantId: 'var-1',
+            locationId: 'loc-hz',
+            qty: 999, // conflicts with qty 5
+            type: 'RECEIPT',
+          },
+        ],
+      }),
+    ).rejects.toSatisfy((err: unknown) => err instanceof Error && err.message.includes('Idempotency key conflict'));
+  });
+
+  it('recovers after a mid-import chunk failure without duplicating committed movements and preserves all rows', async () => {
+    const buf = makeMultiRowWorkbook(75);
+    const committed = new Map<string, ExistingMovementRecord>();
+    let chunkCall = 0;
+
+    const recordMovements = vi.fn(async (_tx: Tx, inputs: MovementInput[]) => {
+      chunkCall += 1;
+      // Fail on chunk 2 during first attempt
+      if (chunkCall === 2) {
+        throw new Error('Transient connection drop on chunk 2');
+      }
+      for (const m of inputs) {
+        if (m.idempotencyKey) {
+          committed.set(m.idempotencyKey, {
+            idempotencyKey: m.idempotencyKey,
+            variantId: m.variantId,
+            locationId: m.locationId,
+            qty: m.qty,
+            type: m.type,
+          });
+        }
+      }
+      return [];
+    });
+
+    const queue = new InMemoryImportQueue(
+      {
+        dedupStore: new InMemoryDeduplicationStore(),
+        ledger: { recordMovement: vi.fn(), recordMovements },
+        runInTransaction: async (fn) => fn({} as Tx),
+        findExistingMovements: async (_tx, _tenantId, keys) =>
+          keys
+            .map((k) => committed.get(k))
+            .filter((r): r is ExistingMovementRecord => Boolean(r)),
+        chunking: { maxRowsPerChunk: 50, maxMovementsPerChunk: 150 },
+      },
+      { attempts: 2 },
+    );
+
+    await queue.enqueue(makePayload(buf, { jobId: 'resume-job' }));
+
+    // Attempt 1: chunk 1 (50 rows -> 100 movements) commits, chunk 2 fails -> re-queued with partial report
     expect(await queue.processNext()).toBeNull();
-    expect(queue.getJob('retry-job')?.status).toBe('QUEUED');
+    const afterAttempt1 = queue.getJob('resume-job');
+    expect(afterAttempt1?.status).toBe('QUEUED');
+    expect(afterAttempt1?.result?.totalRows).toBe(75);
+    expect(afterAttempt1?.result?.loadedCount).toBe(50);
+    expect(afterAttempt1?.result?.leftOutCount).toBe(0);
+    expect(afterAttempt1?.result?.unprocessedCount).toBe(25);
+    expect(
+      afterAttempt1!.result!.loadedCount +
+        afterAttempt1!.result!.correctedCount +
+        afterAttempt1!.result!.leftOutCount +
+        afterAttempt1!.result!.unprocessedCount,
+    ).toBe(afterAttempt1!.result!.totalRows);
+    expect(afterAttempt1?.result?.rows.filter((r) => r.outcome === 'UNPROCESSED')).toHaveLength(25);
+    expect(afterAttempt1?.result?.rows).toHaveLength(75);
+    expect(committed.size).toBe(100);
 
-    // Attempt 2 fails -> re-queued
-    expect(await queue.processNext()).toBeNull();
-    expect(queue.getJob('retry-job')?.status).toBe('QUEUED');
-
-    // Attempt 3 succeeds
+    // Attempt 2: chunk 1 skipped via idempotency check, chunk 2 (25 rows -> 50 movements) commits
     const finalResult = await queue.processNext();
     expect(finalResult?.status).toBe('COMPLETED');
-    expect(finalResult?.attempts).toBe(3);
+    expect(finalResult?.totalRows).toBe(75);
+    expect(finalResult?.loadedCount).toBe(75);
+    expect(finalResult?.unprocessedCount).toBe(0);
+    expect(
+      finalResult!.loadedCount +
+        finalResult!.correctedCount +
+        finalResult!.leftOutCount +
+        finalResult!.unprocessedCount,
+    ).toBe(finalResult!.totalRows);
+    expect(finalResult?.rows.every((r) => r.movementsCreated === 2)).toBe(true);
+    expect(finalResult?.rows).toHaveLength(75);
+    expect(new Set(finalResult?.rows.map((r) => r.rowNumber)).size).toBe(75);
+    expect(committed.size).toBe(150);
+  });
 
-    // Exhausted retries -> FAILED
+  it('preserves full row report with UNPROCESSED (not LEFT_OUT) when retries are exhausted on chunk failure', async () => {
+    const buf = makeSampleWorkbook();
     const failingQueue = new InMemoryImportQueue(
       {
         dedupStore: new InMemoryDeduplicationStore(),
-        ledger: { recordMovement: vi.fn().mockRejectedValue(new Error('Permanent error')) },
+        ledger: {
+          recordMovement: vi.fn().mockRejectedValue(new HttpError(500, 'DB_ERR', 'Permanent error')),
+        },
         runInTransaction: async (fn) => fn({} as Tx),
       },
       { attempts: 2 },
     );
+
     await failingQueue.enqueue(makePayload(buf, { jobId: 'fail-job' }));
     expect(await failingQueue.processNext()).toBeNull();
     const failed = await failingQueue.processNext();
     expect(failed?.status).toBe('FAILED');
     expect(failed?.attempts).toBe(2);
+    expect(failed?.totalRows).toBe(5);
+    expect(failed?.loadedCount).toBe(0);
+    expect(failed?.correctedCount).toBe(0);
+    expect(failed?.leftOutCount).toBe(0);
+    expect(failed?.unprocessedCount).toBe(5);
+    expect(failed?.rows.every((r) => r.outcome === 'UNPROCESSED')).toBe(true);
+    expect(failed?.rows).toHaveLength(5);
     expect(failed?.error).toBe('Permanent error');
   });
 

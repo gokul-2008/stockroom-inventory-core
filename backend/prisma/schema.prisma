@@ -71,6 +71,27 @@ enum ServiceOrderStatus {
   CLOSED
 }
 
+enum PurchaseOrderStatus {
+  OPEN
+  PARTIALLY_RECEIVED
+  RECEIVED
+  CANCELLED
+}
+
+enum GoodsReceiptStatus {
+  DRAFT
+  SUBMITTED
+  APPROVED
+  REJECTED
+}
+
+enum ImportJobStatus {
+  QUEUED
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
 // Retailer / tenant
 model Tenant {
   id            String          @id @default(cuid())
@@ -84,8 +105,14 @@ model Tenant {
   batches       Batch[]
   transfers     Transfer[]
   counts        StockCount[]
-  movements     StockMovement[]
-  serviceOrders ServiceOrder[]
+  movements      StockMovement[]
+  serviceOrders  ServiceOrder[]
+  purchaseOrders     PurchaseOrder[]
+  poLines            PurchaseOrderLine[]
+  goodsReceipts      GoodsReceipt[]
+  receiptLines       GoodsReceiptLine[]
+  goodsReceiptSerials GoodsReceiptSerial[]
+  importJobs         ImportJob[]
 }
 
 model Location {
@@ -107,8 +134,11 @@ model Location {
   movements             StockMovement[]
   serviceOrdersAtCentre ServiceOrder[]  @relation("ServiceOrderCentre")
   serviceOrdersFrom     ServiceOrder[]  @relation("ServiceOrderOrigin")
+  purchaseOrders        PurchaseOrder[]
+  goodsReceipts         GoodsReceipt[]
 
   @@unique([tenantId, code])
+  @@unique([tenantId, id])
   @@index([tenantId, type])
 }
 
@@ -131,9 +161,16 @@ model User {
   countsSubmitted      StockCount[]        @relation("CountSubmittedBy")
   approvedVariances    CountLine[]         @relation("VarianceApprovedBy")
   movements            StockMovement[]
-  serviceOrdersCreated ServiceOrder[]      @relation("ServiceOrderCreatedBy")
-  serviceOrderEvents   ServiceOrderEvent[]
+  serviceOrdersCreated  ServiceOrder[]      @relation("ServiceOrderCreatedBy")
+  serviceOrderEvents    ServiceOrderEvent[]
+  purchaseOrdersCreated PurchaseOrder[]     @relation("PO_CreatedBy")
+  receiptsReceived      GoodsReceipt[]      @relation("Receipt_ReceivedBy")
+  receiptsSubmitted     GoodsReceipt[]      @relation("Receipt_SubmittedBy")
+  receiptsApproved      GoodsReceipt[]      @relation("Receipt_ApprovedBy")
+  receiptsRejected      GoodsReceipt[]      @relation("Receipt_RejectedBy")
+  importJobsUploaded    ImportJob[]         @relation("ImportJob_UploadedBy")
 
+  @@unique([tenantId, id])
   @@index([tenantId])
 }
 
@@ -173,14 +210,18 @@ model Variant {
   sku       String
   barcode   String
   size      String?
-  colour    String?
-  createdAt DateTime @default(now())
+  colour         String?
+  requiresSerial Boolean  @default(false)
+  createdAt      DateTime @default(now())
 
-  serials       Serial[]
-  batches       Batch[]
-  transferLines TransferLine[]
-  countLines    CountLine[]
-  movements     StockMovement[]
+  serials            Serial[]
+  batches            Batch[]
+  transferLines      TransferLine[]
+  countLines         CountLine[]
+  movements          StockMovement[]
+  purchaseOrderLines  PurchaseOrderLine[]
+  goodsReceiptLines   GoodsReceiptLine[]
+  goodsReceiptSerials GoodsReceiptSerial[]
 
   @@unique([tenantId, sku])
   @@unique([tenantId, barcode])
@@ -198,10 +239,13 @@ model Serial {
   serialNumber  String
   status        SerialStatus   @default(IN_STOCK)
   locationId    String?
-  createdAt     DateTime       @default(now())
-  serviceOrders ServiceOrder[]
+  createdAt          DateTime            @default(now())
+  serviceOrders      ServiceOrder[]
+  goodsReceiptSerial GoodsReceiptSerial?
 
   @@unique([tenantId, serialNumber])
+  @@unique([tenantId, id])
+  @@unique([tenantId, id, variantId])
 }
 
 model Transfer {
@@ -287,7 +331,9 @@ model Batch {
   countryOfOrigin    String?
   createdAt          DateTime        @default(now())
   movements          StockMovement[]
-  movementsOfVariant StockMovement[] @relation("MovementBatchVariant")
+  movementsOfVariant StockMovement[]    @relation("MovementBatchVariant")
+  goodsReceiptLines  GoodsReceiptLine[] @relation("ReceiptBatch")
+  receiptLinesOfVar  GoodsReceiptLine[] @relation("ReceiptBatchVariant")
 
   @@unique([tenantId, variantId, batchNumber])
   // Targets for composite foreign keys from StockMovement.
@@ -368,4 +414,178 @@ model ServiceOrderEvent {
   createdAt      DateTime            @default(now())
 
   @@index([serviceOrderId])
+}
+
+model PurchaseOrder {
+  id           String              @id @default(cuid())
+  tenantId     String
+  tenant       Tenant              @relation(fields: [tenantId], references: [id])
+  locationId   String
+  location     Location            @relation(fields: [tenantId, locationId], references: [tenantId, id])
+  poNumber     String
+  supplierName String
+  reference    String?
+  status       PurchaseOrderStatus @default(OPEN)
+  createdById  String
+  createdBy    User                @relation("PO_CreatedBy", fields: [tenantId, createdById], references: [tenantId, id], onDelete: Restrict)
+  createdAt    DateTime            @default(now())
+  updatedAt    DateTime            @updatedAt
+
+  lines            PurchaseOrderLine[]
+  receipts         GoodsReceipt[]
+  receiptLocations GoodsReceipt[]      @relation("ReceiptLocationMatch")
+
+  @@unique([tenantId, poNumber])
+  @@unique([tenantId, id])
+  @@unique([id, locationId])
+  @@index([tenantId, status])
+  @@index([tenantId, locationId])
+}
+
+model PurchaseOrderLine {
+  id              String        @id @default(cuid())
+  purchaseOrderId String
+  tenantId        String
+  tenant          Tenant        @relation(fields: [tenantId], references: [id])
+  purchaseOrder   PurchaseOrder @relation(fields: [tenantId, purchaseOrderId], references: [tenantId, id], onDelete: Restrict)
+  variantId       String
+  variant         Variant       @relation(fields: [tenantId, variantId], references: [tenantId, id])
+  qtyOrdered      Int
+  notes           String?
+
+  receiptLines        GoodsReceiptLine[] @relation("ReceiptLinePO")
+  receiptVariantLines GoodsReceiptLine[] @relation("ReceiptLinePOVariant")
+
+  @@unique([purchaseOrderId, variantId])
+  @@unique([tenantId, purchaseOrderId, id])
+  @@unique([tenantId, id, variantId])
+}
+
+model GoodsReceipt {
+  id              String             @id @default(cuid())
+  tenantId        String
+  tenant          Tenant             @relation(fields: [tenantId], references: [id])
+  purchaseOrderId String
+  purchaseOrder   PurchaseOrder      @relation(fields: [tenantId, purchaseOrderId], references: [tenantId, id])
+  locationId      String
+  location        Location           @relation(fields: [tenantId, locationId], references: [tenantId, id])
+  poLocation      PurchaseOrder      @relation("ReceiptLocationMatch", fields: [purchaseOrderId, locationId], references: [id, locationId])
+  status          GoodsReceiptStatus @default(DRAFT)
+  idempotencyKey  String?
+  receivedById    String
+  receivedBy      User               @relation("Receipt_ReceivedBy", fields: [tenantId, receivedById], references: [tenantId, id], onDelete: Restrict)
+  receivedAt      DateTime           @default(now())
+  submittedById   String?
+  submittedBy     User?              @relation("Receipt_SubmittedBy", fields: [tenantId, submittedById], references: [tenantId, id], onDelete: Restrict)
+  submittedAt     DateTime?
+  approvedById    String?
+  approvedBy      User?              @relation("Receipt_ApprovedBy", fields: [tenantId, approvedById], references: [tenantId, id], onDelete: Restrict)
+  approvedAt      DateTime?
+  rejectedById    String?
+  rejectedBy      User?              @relation("Receipt_RejectedBy", fields: [tenantId, rejectedById], references: [tenantId, id], onDelete: Restrict)
+  rejectedAt      DateTime?
+  rejectionReason String?
+
+  lines GoodsReceiptLine[]
+
+  @@unique([tenantId, idempotencyKey])
+  @@unique([id, tenantId, purchaseOrderId])
+  @@index([tenantId, purchaseOrderId])
+  @@index([tenantId, status])
+}
+
+model GoodsReceiptLine {
+  id                  String            @id @default(cuid())
+  receiptId           String
+  tenantId            String
+  tenant              Tenant            @relation(fields: [tenantId], references: [id])
+  purchaseOrderId     String
+  receipt             GoodsReceipt      @relation(fields: [receiptId, tenantId, purchaseOrderId], references: [id, tenantId, purchaseOrderId], onDelete: Restrict)
+  purchaseOrderLineId String
+  poLine              PurchaseOrderLine @relation("ReceiptLinePO", fields: [tenantId, purchaseOrderId, purchaseOrderLineId], references: [tenantId, purchaseOrderId, id], onDelete: Restrict, map: "GoodsReceiptLine_poLine_tenant_fkey")
+  variantId           String
+  poLineVariant       PurchaseOrderLine @relation("ReceiptLinePOVariant", fields: [tenantId, purchaseOrderLineId, variantId], references: [tenantId, id, variantId], onDelete: Restrict)
+  variant             Variant           @relation(fields: [tenantId, variantId], references: [tenantId, id])
+  batchId             String?
+  batch               Batch?            @relation("ReceiptBatch", fields: [tenantId, batchId], references: [tenantId, id], onDelete: Restrict)
+  batchOfVariant      Batch?            @relation("ReceiptBatchVariant", fields: [batchId, variantId], references: [id, variantId], onDelete: Restrict)
+  qtyAccepted         Int
+  qtyRejected         Int               @default(0)
+  serials             GoodsReceiptSerial[]
+
+  @@unique([tenantId, id, variantId])
+  @@index([receiptId])
+  @@index([purchaseOrderLineId])
+  @@index([batchId])
+}
+
+model GoodsReceiptSerial {
+  id            String           @id @default(cuid())
+  tenantId      String
+  tenant        Tenant           @relation(fields: [tenantId], references: [id])
+  receiptLineId String
+  variantId     String
+  receiptLine   GoodsReceiptLine @relation(fields: [tenantId, receiptLineId, variantId], references: [tenantId, id, variantId], onDelete: Restrict)
+  variant       Variant          @relation(fields: [tenantId, variantId], references: [tenantId, id])
+  serialNumber  String
+  serialId      String?
+  serial        Serial?          @relation(fields: [tenantId, serialId, variantId], references: [tenantId, id, variantId], onDelete: Restrict)
+  createdAt     DateTime         @default(now())
+  releasedAt    DateTime?
+
+  @@index([tenantId, serialNumber])
+  @@unique([tenantId, serialId, variantId])
+  @@index([receiptLineId])
+  @@index([tenantId, receiptLineId])
+}
+
+model ImportJob {
+  id                    String          @id @default(cuid())
+  tenantId              String
+  tenant                Tenant          @relation(fields: [tenantId], references: [id])
+  uploadedById          String
+  uploadedBy            User            @relation("ImportJob_UploadedBy", fields: [tenantId, uploadedById], references: [tenantId, id], onDelete: Restrict)
+  fileHash              String
+  originalFilename      String
+  status                ImportJobStatus @default(QUEUED)
+  attempts              Int             @default(0)
+
+  dispatchGeneration    Int             @default(1)
+  dispatchedAt          DateTime?
+  dispatchAttempts      Int             @default(0)
+  lastDispatchError     String?
+
+  workerId              String?
+  leaseToken            String?
+  heartbeatAt           DateTime?
+  leaseExpiresAt        DateTime?
+
+  reimportOfJobId       String?
+  reimportOfJob         ImportJob?      @relation("ImportJob_Reimport", fields: [tenantId, reimportOfJobId], references: [tenantId, id], onDelete: Restrict, onUpdate: Cascade)
+  reimports             ImportJob[]     @relation("ImportJob_Reimport")
+
+  workbookData          Bytes?
+  locationMap           Json
+
+  reportVersion         Int             @default(1)
+  totalRows             Int             @default(0)
+  loadedCount           Int             @default(0)
+  correctedCount        Int             @default(0)
+  leftOutCount          Int             @default(0)
+  unprocessedCount      Int             @default(0)
+  movementsCreatedCount Int             @default(0)
+  movementsSkippedCount Int             @default(0)
+  errorSummary          String?
+  reportRows            Json?
+
+  createdAt             DateTime        @default(now())
+  startedAt             DateTime?
+  completedAt           DateTime?
+  updatedAt             DateTime        @default(now()) @updatedAt
+
+  @@unique([tenantId, id])
+  @@index([tenantId, status])
+  @@index([tenantId, fileHash])
+  @@index([status, dispatchedAt])
+  @@index([status, leaseExpiresAt])
 }

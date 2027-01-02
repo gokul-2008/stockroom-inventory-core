@@ -1,4 +1,4 @@
-﻿import React, { useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Check, PackageCheck } from 'lucide-react';
 import {
@@ -286,7 +286,7 @@ export const ReceivingPage: React.FC = () => {
             >
               {purchaseOrders.map((po) => (
                 <option key={po.id} value={po.id}>
-                  {po.poNumber} ┬╖ {po.supplierName} ({po.status.replace(/_/g, ' ')})
+                  {po.poNumber} · {po.supplierName} ({po.status.replace(/_/g, ' ')})
                 </option>
               ))}
             </select>
@@ -303,7 +303,7 @@ export const ReceivingPage: React.FC = () => {
             >
               {warehouses.map((w) => (
                 <option key={w.id} value={w.id}>
-                  {w.code} ┬╖ {w.name.replace(' (Sample)', '')}
+                  {w.code} · {w.name.replace(' (Sample)', '')}
                 </option>
               ))}
             </select>
@@ -493,7 +493,7 @@ export const ReceivingPage: React.FC = () => {
             ) : (
               <div className="space-y-4 rounded-md border border-[#176B52]/35 bg-[#36A6A0]/8 p-4 text-xs">
                 <h3 className="font-display text-sm font-semibold text-[#20232C]">
-                  Receiving Summary Confirmation ┬╖ {activePo.poNumber}
+                  Receiving Summary Confirmation · {activePo.poNumber}
                 </h3>
                 <p className="text-[#5B635E]">
                   Destination: <span className="font-medium text-[#20232C]">{locationName(warehouseId)}</span>
@@ -511,7 +511,7 @@ export const ReceivingPage: React.FC = () => {
                           </span>
                         </div>
                         <div className="font-mono tabular-nums">
-                          Received: <strong className="text-[#176B52]">{draft.receivedQty}</strong> ┬╖ Damaged:{' '}
+                          Received: <strong className="text-[#176B52]">{draft.receivedQty}</strong> · Damaged:{' '}
                           <strong className="text-[#AD2F31]">{draft.damagedQty}</strong>
                         </div>
                       </div>
@@ -561,10 +561,10 @@ export const ReceivingPage: React.FC = () => {
       <Modal
         open={Boolean(selectedGrn)}
         onClose={() => setSelectedGrn(null)}
-        title={`Goods Receipt Note ┬╖ ${selectedGrn?.grnReference || ''}`}
+        title={`Goods Receipt Note · ${selectedGrn?.grnReference || ''}`}
         subtitle={
           selectedGrn
-            ? `${selectedGrn.poNumber} ┬╖ ${locationName(selectedGrn.warehouseId)} ┬╖ Received by ${selectedGrn.receivedByEmployeeName}`
+            ? `${selectedGrn.poNumber} · ${locationName(selectedGrn.warehouseId)} · Received by ${selectedGrn.receivedByEmployeeName}`
             : undefined
         }
         size="lg"

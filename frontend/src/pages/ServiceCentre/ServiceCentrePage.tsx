@@ -1,4 +1,4 @@
-﻿import React, { useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Plus, Search, Wrench } from 'lucide-react';
 import {
@@ -54,7 +54,7 @@ export const ServiceCentrePage: React.FC = () => {
   const [newTicket, setNewTicket] = useState({
     identifier: '',
     originLocationId: 'loc-lko-01',
-    serviceCentreName: 'Aether Authorized Care ΓÇö Lucknow Hub',
+    serviceCentreName: 'Aether Authorized Care — Lucknow Hub',
     reportedFault: '',
   });
   const [statusNote, setStatusNote] = useState('');
@@ -106,7 +106,7 @@ export const ServiceCentrePage: React.FC = () => {
       setNewTicket({
         identifier: '',
         originLocationId: 'loc-lko-01',
-        serviceCentreName: 'Aether Authorized Care ΓÇö Lucknow Hub',
+        serviceCentreName: 'Aether Authorized Care — Lucknow Hub',
         reportedFault: '',
       });
       pushToast({
@@ -179,7 +179,7 @@ export const ServiceCentrePage: React.FC = () => {
       header: 'Dispatch / Return',
       render: (r) => (
         <span className="font-mono text-xs text-[#5B635E]">
-          {r.dispatchDate || 'Pending'} ΓåÆ {r.returnDate || 'Active'}
+          {r.dispatchDate || 'Pending'} → {r.returnDate || 'Active'}
         </span>
       ),
     },
@@ -325,7 +325,7 @@ export const ServiceCentrePage: React.FC = () => {
             >
               {locations.map((l) => (
                 <option key={l.id} value={l.id}>
-                  {l.code} ┬╖ {l.name.replace(' (Sample)', '')}
+                  {l.code} · {l.name.replace(' (Sample)', '')}
                 </option>
               ))}
             </select>
@@ -376,10 +376,10 @@ export const ServiceCentrePage: React.FC = () => {
       <Modal
         open={Boolean(selectedRecord)}
         onClose={() => setSelectedRecord(null)}
-        title={`Service Ticket ┬╖ ${selectedRecord?.ticketRef || ''}`}
+        title={`Service Ticket · ${selectedRecord?.ticketRef || ''}`}
         subtitle={
           selectedRecord
-            ? `${selectedRecord.identifier} ┬╖ ${selectedRecord.sku} ┬╖ ${selectedRecord.serviceCentreName}`
+            ? `${selectedRecord.identifier} · ${selectedRecord.sku} · ${selectedRecord.serviceCentreName}`
             : undefined
         }
         size="lg"

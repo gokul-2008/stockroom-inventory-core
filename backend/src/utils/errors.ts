@@ -2,6 +2,7 @@
 // Team-wide API error format: { error: { code, message, details } }
 import type { ErrorRequestHandler } from 'express';
 import { Prisma } from '@prisma/client';
+import { MulterError } from 'multer';
 
 export class HttpError extends Error {
   constructor(
@@ -32,6 +33,14 @@ export function errorBody(code: string, message: string, details?: unknown) {
 export const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
   if (err instanceof HttpError) {
     res.status(err.status).json(errorBody(err.code, err.message, err.details));
+    return;
+  }
+  if (err instanceof MulterError) {
+    if (err.code === 'LIMIT_FILE_SIZE') {
+      res.status(413).json(errorBody('PAYLOAD_TOO_LARGE', 'Uploaded file exceeds the 10 MB size limit'));
+      return;
+    }
+    res.status(400).json(errorBody('VALIDATION_ERROR', err.message));
     return;
   }
   if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {

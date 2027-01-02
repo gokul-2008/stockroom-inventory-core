@@ -1,4 +1,4 @@
-﻿import React, { useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Check, ClipboardCheck, Plus, X } from 'lucide-react';
@@ -368,7 +368,7 @@ export const StockCountsPage: React.FC = () => {
             >
               {locations.map((l) => (
                 <option key={l.id} value={l.id}>
-                  {l.code} ┬╖ {l.name.replace(' (Sample)', '')}
+                  {l.code} · {l.name.replace(' (Sample)', '')}
                 </option>
               ))}
             </select>
@@ -448,10 +448,10 @@ export const StockCountsPage: React.FC = () => {
       <Modal
         open={Boolean(activeCount)}
         onClose={() => setActiveCount(null)}
-        title={`Stock Count ┬╖ ${activeCount?.countRef || ''}`}
+        title={`Stock Count · ${activeCount?.countRef || ''}`}
         subtitle={
           activeCount
-            ? `${locationName(activeCount.locationId)} ┬╖ Assigned to ${activeCount.assignedEmployeeName}`
+            ? `${locationName(activeCount.locationId)} · Assigned to ${activeCount.assignedEmployeeName}`
             : undefined
         }
         size="xl"
@@ -469,7 +469,7 @@ export const StockCountsPage: React.FC = () => {
               </div>
               {activeCount.approvedByName && (
                 <span className="font-mono text-xs text-[#5B635E]">
-                  {activeCount.status} by {activeCount.approvedByName} ┬╖{' '}
+                  {activeCount.status} by {activeCount.approvedByName} ·{' '}
                   {activeCount.approvedAt ? formatDateTime(activeCount.approvedAt) : ''}
                 </span>
               )}
@@ -526,7 +526,7 @@ export const StockCountsPage: React.FC = () => {
                             />
                           ) : (
                             <span className="font-mono font-semibold tabular-nums">
-                              {line.physicalQty ?? 'ΓÇö'}
+                              {line.physicalQty ?? '—'}
                             </span>
                           )}
                         </td>
@@ -555,7 +555,7 @@ export const StockCountsPage: React.FC = () => {
                               className="h-8 w-full min-w-[200px] rounded-md border border-[#DDDCD2] bg-[#F5F2EA] px-2.5 text-xs focus:border-[#5946B8] focus:outline-none"
                             />
                           ) : (
-                            <span className="text-[#5B635E]">{line.reason || 'ΓÇö'}</span>
+                            <span className="text-[#5B635E]">{line.reason || '—'}</span>
                           )}
                         </td>
                       </tr>

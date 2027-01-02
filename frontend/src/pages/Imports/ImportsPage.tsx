@@ -1,4 +1,4 @@
-﻿import React, { useState } from 'react';
+import React, { useState } from 'react';
 import * as XLSX from 'xlsx';
 import { useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Download, FileSpreadsheet, Play, Upload } from 'lucide-react';
@@ -188,7 +188,7 @@ export const ImportsPage: React.FC = () => {
         <div>
           <p className="font-medium text-[#20232C]">{j.fileName}</p>
           <p className="mt-0.5 font-mono text-xs text-[#5B635E]">
-            {j.fileFormat} ┬╖ {j.idempotencyHash}
+            {j.fileFormat} · {j.idempotencyHash}
           </p>
         </div>
       ),
@@ -198,7 +198,7 @@ export const ImportsPage: React.FC = () => {
       header: 'Record Summary',
       render: (j) => (
         <span className="font-mono text-xs tabular-nums text-[#20232C]">
-          Total {j.totalRecords} ┬╖ Valid {j.validRecords} ┬╖ Err {j.invalidRecords} ┬╖ Skip {j.skippedRecords}
+          Total {j.totalRecords} · Valid {j.validRecords} · Err {j.invalidRecords} · Skip {j.skippedRecords}
         </span>
       ),
     },
@@ -268,7 +268,7 @@ export const ImportsPage: React.FC = () => {
         icon={<FileSpreadsheet className="h-5 w-5" />}
         accentHex="#3457D5"
         title="Data Migration & Import Centre"
-        subtitle="Idempotent CSV and XLSX batch ingestion: Upload ΓåÆ Preview ΓåÆ Map Columns ΓåÆ Validate ΓåÆ Process ΓåÆ Row-Level Report."
+        subtitle="Idempotent CSV and XLSX batch ingestion: Upload → Preview → Map Columns → Validate → Process → Row-Level Report."
       />
 
       {!IS_MOCK_ADAPTER_ACTIVE && (
@@ -385,7 +385,7 @@ export const ImportsPage: React.FC = () => {
           <div className="space-y-4 text-xs text-[#20232C]">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="font-medium text-[#20232C]">
-                File: <span className="font-mono text-[#3457D5]">{fileName}</span> ({rawRows.length} rows ┬╖ Idempotency{' '}
+                File: <span className="font-mono text-[#3457D5]">{fileName}</span> ({rawRows.length} rows · Idempotency{' '}
                 <span className="font-mono">{fileHash}</span>)
               </p>
               <div className="flex flex-wrap gap-2">
@@ -606,10 +606,10 @@ export const ImportsPage: React.FC = () => {
       <Modal
         open={Boolean(selectedJob) && step !== 'REPORT'}
         onClose={() => setSelectedJob(null)}
-        title={`Import Report ┬╖ ${selectedJob?.jobRef || ''}`}
+        title={`Import Report · ${selectedJob?.jobRef || ''}`}
         subtitle={
           selectedJob
-            ? `${selectedJob.fileName} ┬╖ Idempotency ${selectedJob.idempotencyHash}`
+            ? `${selectedJob.fileName} · Idempotency ${selectedJob.idempotencyHash}`
             : undefined
         }
         size="lg"
