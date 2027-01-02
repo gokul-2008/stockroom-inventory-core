@@ -59,6 +59,11 @@ export async function createCounter(company: Company): Promise<string> {
   return user.id;
 }
 
+/** Marks the company's variant as tracked by serial, so units can be registered for it. */
+export async function trackSerials(company: Company) {
+  await prisma.variant.update({ where: { id: company.variantId }, data: { requiresSerial: true } });
+}
+
 /** Puts stock into a location through the same write path the app uses (a RECEIPT movement). */
 export async function seedStock(company: Company, locationId: string, qty: number) {
   await prisma.stockMovement.create({

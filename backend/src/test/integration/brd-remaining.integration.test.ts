@@ -32,8 +32,7 @@ async function model(c: Company, extra: Record<string, unknown> = {}) {
       category: 'MOBILE',
       hsn: '85171300',
       mrp: 18999.5,
-      serialTracked: true,
-      variants: [{ sku: `S-${randomUUID()}`, barcode: `B-${randomUUID()}` }],
+      variants: [{ sku: `S-${randomUUID()}`, barcode: `B-${randomUUID()}`, requiresSerial: true }],
       ...extra,
     },
   });
@@ -104,7 +103,7 @@ describe('model master', () => {
 
   it('does not take serials for a quantity-tracked model', async () => {
     const c = await createCompany('Quantity tracked');
-    const { variantId } = await model(c, { category: 'ACCESSORY', serialTracked: false });
+    const { variantId } = await model(c, { category: 'ACCESSORY', variants: [{ sku: `S-${randomUUID()}`, barcode: `B-${randomUUID()}` }] });
     expect((await register(c, variantId, { serialNumbers: ['ABC-1'] })).status).toBe(422);
   });
 });
@@ -158,7 +157,7 @@ describe('counting part of a store (R23)', () => {
   it('accepts only items of the chosen group', async () => {
     const c = await createCompany('Part count');
     const phone = await model(c);
-    const cable = await model(c, { name: 'Cable', category: 'ACCESSORY', serialTracked: false });
+    const cable = await model(c, { name: 'Cable', category: 'ACCESSORY' });
     const count = await api.call('POST', '/api/counts', {
       userId: c.adminId,
       body: { locationId: c.storeId, category: 'MOBILE', brand: 'acme' },

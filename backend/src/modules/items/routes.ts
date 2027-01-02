@@ -16,6 +16,7 @@ const variantInput = z.object({
   barcode: z.string().min(1).max(60),
   size: z.string().max(30).optional(),
   colour: z.string().max(30).optional(),
+  requiresSerial: z.boolean().optional(),
 });
 
 const productSchema = z.object({
@@ -27,7 +28,6 @@ const productSchema = z.object({
   category: z.enum(['MOBILE', 'LAPTOP', 'TV', 'ACCESSORY']).optional(),
   hsn: z.string().regex(/^\d{4,8}$/, 'HSN code has 4 to 8 digits').optional(),
   mrp: z.number().positive().max(9999999999).multipleOf(0.01).optional(),
-  serialTracked: z.boolean().optional(),
   discontinued: z.boolean().optional(),
   variants: z.array(variantInput).min(1),
 });
@@ -119,6 +119,18 @@ itemsRouter.post('/products/:id/variants', requireRole('ADMIN', 'WAREHOUSE_MANAG
   res.status(201).json(await prisma.variant.create({ data: { ...parsed.data, tenantId, productId: product.id } }));
 });
 
+// Switching tracking off would leave registered units without an owner rule, so it is refused.
+itemsRouter.patch('/variants/:id', requireRole('ADMIN', 'WAREHOUSE_MANAGER'), async (req, res) => {
+  const parsed = z.object({ requiresSerial: z.boolean() }).safeParse(req.body);
+  if (!parsed.success) throw validationError(parsed.error.flatten());
+  const variant = await prisma.variant.findFirst({ where: { id: param(req.params.id), tenantId: req.user!.tenantId } });
+  if (!variant) throw notFound('Variant');
+  if (!parsed.data.requiresSerial && (await prisma.serial.count({ where: { variantId: variant.id } })) > 0) {
+    throw conflict('This variant has registered units');
+  }
+  res.json(await prisma.variant.update({ where: { id: variant.id }, data: parsed.data }));
+});
+
 itemsRouter.get('/variants/by-barcode/:barcode', async (req, res) => {
   const variant = await prisma.variant.findFirst({
     where: { tenantId: req.user!.tenantId, barcode: param(req.params.barcode) },
@@ -144,7 +156,7 @@ itemsRouter.post('/variants/:id/serials', requireRole('ADMIN', 'WAREHOUSE_MANAGE
     include: { product: true },
   });
   if (!variant) throw notFound('Variant');
-  if (variant.product.serialTracked === false) throw unprocessable('This model is tracked by quantity, not by serial');
+  if (!variant.requiresSerial) throw unprocessable('This variant is tracked by quantity, not by serial');
 
   const imeis = units.flatMap((u) => [...(variant.product.category === 'MOBILE' ? [u.serialNumber] : []), ...(u.imei2 ? [u.imei2] : [])]);
   const invalid = imeis.filter((value) => !isValidImei(value));
@@ -162,19 +174,24 @@ itemsRouter.post('/variants/:id/serials', requireRole('ADMIN', 'WAREHOUSE_MANAGE
   if (new Set(numbers).size !== numbers.length) {
     throw conflict('Serial repeated within the same request');
   }
-  const existing = await prisma.serial.findFirst({
-    where: { tenantId, OR: [{ serialNumber: { in: numbers } }, { imei2: { in: numbers } }] },
-    select: { serialNumber: true },
-  });
-  if (existing) throw conflict(`Serial already registered: ${existing.serialNumber}`);
+  // One registration at a time per company: a number may be one unit's serial and another's second
+  // IMEI, which the separate unique indexes do not catch.
+  await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`serial:${tenantId}`}, 0))`;
+    const existing = await tx.serial.findFirst({
+      where: { tenantId, OR: [{ serialNumber: { in: numbers } }, { imei2: { in: numbers } }] },
+      select: { serialNumber: true },
+    });
+    if (existing) throw conflict(`Serial already registered: ${existing.serialNumber}`);
 
-  await prisma.serial.createMany({
-    data: units.map((unit) => ({
-      ...unit,
-      tenantId,
-      variantId: variant.id,
-      locationId: locationId ?? null,
-    })),
+    await tx.serial.createMany({
+      data: units.map((unit) => ({
+        ...unit,
+        tenantId,
+        variantId: variant.id,
+        locationId: locationId ?? null,
+      })),
+    });
   });
   res.status(201).json({ created: units.length });
 });

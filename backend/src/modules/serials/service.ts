@@ -10,18 +10,37 @@ import { recordMovement } from '../stock-ledger-bridge/index.js';
 
 type Tx = Prisma.TransactionClient;
 
+/**
+ * Finds a unit by any number that can be scanned from its box. The serial and IMEIs identify one
+ * unit; a maker serial may repeat between makers, so a shared one is refused rather than guessed.
+ */
+async function unitId(tx: Tx, tenantId: string, value: string) {
+  const own = await tx.serial.findFirst({
+    where: { tenantId, OR: [{ serialNumber: value }, { imei2: value }] },
+    select: { id: true },
+  });
+  if (own) return own.id;
+  const [first, second] = await tx.serial.findMany({
+    where: { tenantId, makerSerial: value },
+    select: { id: true },
+    take: 2,
+  });
+  if (second) throw conflict('Several units share this maker serial; use the serial number or IMEI');
+  if (!first) throw notFound('Serial');
+  return first.id;
+}
+
 /** Locks the unit and runs a change on it, so two requests cannot both see the old state. */
 function onUnit(
   user: AuthUser,
-  serialNumber: string,
+  value: string,
   allowed: Role[],
   change: (tx: Tx, unit: Serial & { locationId: string }) => Promise<Serial>,
 ) {
   return prisma.$transaction(async (tx) => {
-    await tx.$queryRaw`SELECT id FROM "Serial" WHERE "tenantId" = ${user.tenantId} AND "serialNumber" = ${serialNumber} FOR UPDATE`;
-    const unit = await tx.serial.findUnique({
-      where: { tenantId_serialNumber: { tenantId: user.tenantId, serialNumber } },
-    });
+    const id = await unitId(tx, user.tenantId, value);
+    await tx.$queryRaw`SELECT id FROM "Serial" WHERE id = ${id} FOR UPDATE`;
+    const unit = await tx.serial.findUnique({ where: { id } });
     if (!unit) throw notFound('Serial');
     if (unit.status !== 'IN_STOCK' || !unit.locationId) throw conflict('The unit is not in stock at a site');
     if (!hasRoleAtLocation(user, unit.locationId, allowed)) throw forbidden('No access to the site of this unit');
@@ -33,24 +52,24 @@ function log(tx: Tx, unit: Serial, type: SerialEventType, actorId: string, reaso
   return tx.serialEvent.create({ data: { tenantId: unit.tenantId, serialId: unit.id, type, actorId, reason } });
 }
 
-export function markDemo(user: AuthUser, serialNumber: string) {
-  return onUnit(user, serialNumber, ['ADMIN', 'WAREHOUSE_MANAGER'], async (tx, unit) => {
+export function markDemo(user: AuthUser, value: string) {
+  return onUnit(user, value, ['ADMIN', 'WAREHOUSE_MANAGER'], async (tx, unit) => {
     if (unit.condition !== 'SEALED') throw conflict('Only a sealed unit can be marked as demo');
     await log(tx, unit, 'MARKED_DEMO', user.id);
     return tx.serial.update({ where: { id: unit.id }, data: { condition: 'DEMO' } });
   });
 }
 
-export function convertToOpenBox(user: AuthUser, serialNumber: string, reason: string) {
-  return onUnit(user, serialNumber, ['ADMIN'], async (tx, unit) => {
+export function convertToOpenBox(user: AuthUser, value: string, reason: string) {
+  return onUnit(user, value, ['ADMIN'], async (tx, unit) => {
     if (unit.condition !== 'DEMO') throw conflict('Only a demo unit can be converted to open box');
     await log(tx, unit, 'CONVERTED_OPEN_BOX', user.id, reason);
     return tx.serial.update({ where: { id: unit.id }, data: { condition: 'OPEN_BOX' } });
   });
 }
 
-export function sellUnit(user: AuthUser, serialNumber: string, billNumber: string) {
-  return onUnit(user, serialNumber, ['ADMIN', 'WAREHOUSE_MANAGER', 'STORE_STAFF'], async (tx, unit) => {
+export function sellUnit(user: AuthUser, value: string, billNumber: string) {
+  return onUnit(user, value, ['ADMIN', 'WAREHOUSE_MANAGER', 'STORE_STAFF'], async (tx, unit) => {
     if (unit.condition === 'DEMO') throw conflict('A demo unit cannot be sold');
     await recordMovement(tx, {
       tenantId: user.tenantId,
@@ -66,10 +85,9 @@ export function sellUnit(user: AuthUser, serialNumber: string, billNumber: strin
   });
 }
 
-/** Finds a unit by any number that can be scanned from its box. */
 export async function findUnit(user: AuthUser, value: string) {
-  const unit = await prisma.serial.findFirst({
-    where: { tenantId: user.tenantId, OR: [{ serialNumber: value }, { imei2: value }, { makerSerial: value }] },
+  const unit = await prisma.serial.findUnique({
+    where: { id: await unitId(prisma, user.tenantId, value) },
     include: { variant: { include: { product: true } } },
   });
   if (!unit) throw notFound('Serial');

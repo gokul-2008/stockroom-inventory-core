@@ -3,7 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { prisma } from '../../config/prisma.js';
-import { balance, createCompany, createCounter, seedStock, startServer, type Company, type TestServer } from './helpers.js';
+import { balance, createCompany, createCounter, seedStock, startServer, type Company, type TestServer, trackSerials } from './helpers.js';
 
 let api: TestServer;
 
@@ -117,6 +117,7 @@ describe('transfers', () => {
 describe('serial registration', () => {
   it('registers serials at a location so they can be transferred', async () => {
     const c = await createCompany('Serial at location');
+    await trackSerials(c);
     await seedStock(c, c.warehouseId, 1);
 
     const reg = await api.call('POST', `/api/items/variants/${c.variantId}/serials`, {
@@ -138,6 +139,7 @@ describe('serial registration', () => {
 
   it('rejects a location from another company', async () => {
     const a = await createCompany('Serial company A');
+    await trackSerials(a);
     const b = await createCompany('Serial company B');
 
     const res = await api.call('POST', `/api/items/variants/${a.variantId}/serials`, {
@@ -151,6 +153,7 @@ describe('serial registration', () => {
 
   it('rejects a location the user has no access to', async () => {
     const c = await createCompany('Serial access');
+    await trackSerials(c);
     const storeManager = await managerAt(c, c.storeId);
 
     const res = await api.call('POST', `/api/items/variants/${c.variantId}/serials`, {

@@ -15,8 +15,12 @@ ALTER TABLE "Product" ADD COLUMN     "brand" TEXT,
 ADD COLUMN     "category" "ProductCategory",
 ADD COLUMN     "discontinued" BOOLEAN NOT NULL DEFAULT false,
 ADD COLUMN     "hsn" TEXT,
-ADD COLUMN     "mrp" DECIMAL(12,2),
-ADD COLUMN     "serialTracked" BOOLEAN;
+ADD COLUMN     "mrp" DECIMAL(12,2);
+
+-- Serial tracking is a property of the variant. The receiving migration adds the same column.
+ALTER TABLE "Variant" ADD COLUMN IF NOT EXISTS "requiresSerial" BOOLEAN NOT NULL DEFAULT false;
+-- Variants that already have units are tracked.
+UPDATE "Variant" SET "requiresSerial" = true WHERE "id" IN (SELECT "variantId" FROM "Serial");
 
 -- AlterTable
 ALTER TABLE "Serial" ADD COLUMN     "imei2" TEXT,

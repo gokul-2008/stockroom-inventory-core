@@ -14,7 +14,8 @@ interface Shortfall {
 }
 interface Product {
   id: string; name: string; brand: string | null; category: string | null; hsn: string | null;
-  mrp: string | null; serialTracked: boolean | null; discontinued: boolean;
+  mrp: string | null; discontinued: boolean;
+  variants: Array<{ id: string; sku: string; requiresSerial: boolean }>;
 }
 interface Count {
   id: string; location: { name: string };
@@ -125,9 +126,11 @@ const ModelPanel: React.FC<{ run: Run }> = ({ run }) => {
         category: draft.category || undefined,
         hsn: draft.hsn || undefined,
         mrp: draft.mrp ? Number(draft.mrp) : undefined,
-        serialTracked: draft.serialTracked ?? undefined,
         discontinued: draft.discontinued,
       });
+      for (const v of draft.variants) {
+        await api.patch(`/items/variants/${v.id}`, { requiresSerial: v.requiresSerial });
+      }
       await load();
     }, 'Model saved');
 
@@ -146,7 +149,11 @@ const ModelPanel: React.FC<{ run: Run }> = ({ run }) => {
           </select>
           <input className={field} value={draft.hsn ?? ''} onChange={(e) => set({ hsn: e.target.value })} placeholder="HSN code" />
           <input className={field} type="number" step="0.01" value={draft.mrp ?? ''} onChange={(e) => set({ mrp: e.target.value })} placeholder="MRP" />
-          <label><input type="checkbox" checked={draft.serialTracked === true} onChange={(e) => set({ serialTracked: e.target.checked })} /> Serial tracked</label>
+          {draft.variants.map((v) => (
+            <label key={v.id}>
+              <input type="checkbox" checked={v.requiresSerial} onChange={(e) => set({ variants: draft.variants.map((x) => (x.id === v.id ? { ...x, requiresSerial: e.target.checked } : x)) })} /> {v.sku} serial tracked
+            </label>
+          ))}
           <label><input type="checkbox" checked={draft.discontinued} onChange={(e) => set({ discontinued: e.target.checked })} /> Discontinued</label>
           <button type="button" className={button} onClick={save}>Save</button>
         </div>

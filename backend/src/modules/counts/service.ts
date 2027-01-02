@@ -4,7 +4,7 @@
 import type { Prisma, ProductCategory } from '@prisma/client';
 import { prisma } from '../../config/prisma.js';
 import { type AuthUser, hasRoleAtLocation, type Role } from '../../middleware/auth.js';
-import { conflict, forbidden, notFound, unprocessable } from '../../utils/errors.js';
+import { conflict, duplicateRequest, forbidden, notFound, unprocessable } from '../../utils/errors.js';
 import { onHand, recordMovement } from '../stock-ledger-bridge/index.js';
 import { movementKey, type IdempotencyOptions } from '../../utils/idempotency.js';
 import type { Approval } from './reason.js';
@@ -21,6 +21,11 @@ const MANAGING_ROLES: Role[] = ['ADMIN', 'WAREHOUSE_MANAGER'];
  */
 async function canApproveShortage(tx: Prisma.TransactionClient, user: AuthUser, locationId: string) {
   if (hasRoleAtLocation(user, locationId, ['ADMIN'])) return true;
+  return isCentralStore(tx, user);
+}
+
+/** A warehouse manager company-wide or at a warehouse. */
+async function isCentralStore(tx: Prisma.TransactionClient, user: AuthUser) {
   const managed = user.roles.filter((r) => r.role === 'WAREHOUSE_MANAGER').map((r) => r.locationId);
   if (managed.includes(null)) return true;
   const warehouses = await tx.location.count({
@@ -56,6 +61,14 @@ function blindLine(line: { id: string; countId: string; variantId: string; count
 }
 
 type Tx = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
+
+/** A retry of an approval that already adjusted stock is a duplicate, not a state conflict. */
+async function assertNotRepeated(tx: Tx, tenantId: string, countId: string, opts?: IdempotencyOptions) {
+  const idempotencyKey = movementKey(opts, 'ADJUSTMENT', 0);
+  if (!idempotencyKey) return;
+  const done = await tx.stockMovement.findFirst({ where: { tenantId, reference: countId, idempotencyKey } });
+  if (done) throw duplicateRequest();
+}
 
 /**
  * Locks the count row for the rest of the transaction. Every operation that changes a count's status
@@ -174,6 +187,7 @@ export function decideVariance(
     await lockCount(tx, user.tenantId, countId);
     const count = await tx.stockCount.findFirst({ where: { id: countId, tenantId: user.tenantId } });
     if (!count) throw notFound('Count');
+    await assertNotRepeated(tx, user.tenantId, countId, opts);
     if (count.status !== 'SUBMITTED') throw conflict('Count must be submitted before variances can be decided');
 
     // Locks the line: two simultaneous decisions must not both see PENDING and adjust stock twice.
@@ -221,6 +235,7 @@ export function approveCount(user: AuthUser, countId: string, approval: Approval
       include: { lines: { where: { varianceStatus: 'PENDING' }, orderBy: { id: 'asc' } } },
     });
     if (!count) throw notFound('Count');
+    await assertNotRepeated(tx, user.tenantId, countId, opts);
     if (count.status !== 'SUBMITTED') throw conflict('Count must be submitted before it can be approved');
     if (count.lines.length === 0) throw conflict('There is no variance pending approval');
     for (const line of count.lines) {
@@ -268,12 +283,19 @@ export function closeCount(user: AuthUser, countId: string) {
   });
 }
 
-/** Submitted counts with their differences, for reviewers. Never the caller's own counts (R24). */
-export function listSubmittedCounts(user: AuthUser) {
+/**
+ * Submitted counts with their differences, for reviewers. Never the caller's own counts (R24).
+ * The central store and company-wide administrators see every site; others only their own.
+ */
+export async function listSubmittedCounts(user: AuthUser) {
+  const managing = user.roles.filter((r) => MANAGING_ROLES.includes(r.role));
+  const everySite = managing.some((r) => r.locationId === null) || (await isCentralStore(prisma, user));
+  const sites = managing.flatMap((r) => (r.locationId ? [r.locationId] : []));
   return prisma.stockCount.findMany({
     where: {
       tenantId: user.tenantId,
       status: 'SUBMITTED',
+      ...(everySite ? {} : { locationId: { in: sites } }),
       NOT: [{ counterIds: { has: user.id } }, { submittedById: user.id }],
     },
     include: { location: true, lines: { include: { variant: { include: { product: true } } } } },

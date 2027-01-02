@@ -196,7 +196,6 @@ model Product {
   hsn             String?
   mrp             Decimal?         @db.Decimal(12, 2)
   // Null until decided; false means the model is counted by quantity only.
-  serialTracked   Boolean?
   discontinued    Boolean          @default(false)
   createdAt       DateTime  @default(now())
   variants        Variant[]
@@ -215,6 +214,7 @@ model Variant {
   size      String?
   colour    String?
   createdAt DateTime @default(now())
+  requiresSerial Boolean @default(false)
 
   serials       Serial[]
   batches       Batch[]
