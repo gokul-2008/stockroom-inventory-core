@@ -3,7 +3,7 @@
 // Every stock change goes through the stock ledger bridge; the balance is never edited directly.
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../config/prisma.js';
-import { type AuthUser, canAccessLocation } from '../../middleware/auth.js';
+import { type AuthUser, canAccessLocation, hasRoleAtLocation } from '../../middleware/auth.js';
 import { conflict, forbidden, notFound, unprocessable } from '../../utils/errors.js';
 import { onHand, recordMovement } from '../stock-ledger-bridge/index.js';
 import { movementKey, type IdempotencyOptions } from '../../utils/idempotency.js';
@@ -135,11 +135,61 @@ export async function dispatchTransfer(
   });
 }
 
+export interface ReceiveLine {
+  variantId: string;
+  qtyReceived: number;
+  serialNumbers?: string[];
+}
+
+/**
+ * What arrived, per dispatched line. Without a confirmation everything arrived. A serial-tracked line
+ * that arrives short must name the units that did arrive.
+ */
+function arrivals(lines: TransferWithLines['lines'], confirmed?: ReceiveLine[]) {
+  if (!confirmed) return lines.map((line) => ({ line, qty: line.qtyDispatched, serials: line.serialNumbers }));
+
+  const unknown = confirmed.find((c) => !lines.some((l) => l.variantId === c.variantId));
+  if (unknown) throw unprocessable('A received item is not on this transfer', { variantId: unknown.variantId });
+
+  const left = new Map<string, { qty: number; serials?: string[] }>();
+  for (const c of confirmed) {
+    if (left.has(c.variantId)) throw unprocessable('Each item must be listed once', { variantId: c.variantId });
+    left.set(c.variantId, { qty: c.qtyReceived, serials: c.serialNumbers && [...new Set(c.serialNumbers)] });
+  }
+
+  const result = lines.map((line) => {
+    const got = left.get(line.variantId);
+    if (!got) throw unprocessable('Every dispatched item must be confirmed', { variantId: line.variantId });
+    const qty = Math.min(got.qty, line.qtyDispatched);
+    got.qty -= qty;
+
+    if (!line.serialNumbers.length) return { line, qty, serials: [] as string[] };
+    if (!got.serials) {
+      if (qty < line.qtyDispatched) throw unprocessable('Name the serials that arrived', { variantId: line.variantId });
+      return { line, qty, serials: line.serialNumbers };
+    }
+    const serials = line.serialNumbers.filter((s) => got.serials!.includes(s));
+    if (serials.length !== qty) {
+      throw unprocessable('Serials do not match the quantity received', { variantId: line.variantId });
+    }
+    got.serials = got.serials.filter((s) => !serials.includes(s));
+    return { line, qty, serials };
+  });
+
+  for (const [variantId, rest] of left) {
+    if (rest.qty > 0 || rest.serials?.length) {
+      throw unprocessable('More was received than was dispatched', { variantId });
+    }
+  }
+  return result;
+}
+
 export async function receiveTransfer(
   user: AuthUser,
   transferId: string,
-  confirmed?: { variantId: string; qtyReceived: number }[],
+  confirmed?: ReceiveLine[],
   opts?: IdempotencyOptions & Pick<TransferHooks, 'onReceived'>,
+  shortfallReason?: string,
 ) {
   return prisma.$transaction(async (tx) => {
     // Locks the transfer: two simultaneous receipts must not both pass the state check.
@@ -160,41 +210,36 @@ export async function receiveTransfer(
       throw conflict(`Transfer is already in state ${transfer.status}`);
     }
 
-    // Partial receipts are not accepted here: discrepancies must be handled through a count.
-    if (confirmed) {
-      for (const line of transfer.lines) {
-        const c = confirmed.find((x) => x.variantId === line.variantId);
-        if (!c || c.qtyReceived !== line.qtyDispatched) {
-          throw unprocessable(
-            'Received quantity differs from the dispatched quantity; record the discrepancy through a count',
-            { variantId: line.variantId, qtyDispatched: line.qtyDispatched },
-          );
-        }
-      }
+    const arrived = arrivals(transfer.lines, confirmed);
+    const short = arrived.some((a) => a.qty < a.line.qtyDispatched);
+    if (short && !shortfallReason) {
+      throw unprocessable('Fewer units arrived than were dispatched; give the reason for the shortfall');
     }
 
     const isServiceCentre = transfer.toLocation.type === 'SERVICE_CENTRE';
-    for (const [index, line] of transfer.lines.entries()) {
-      await recordMovement(tx, {
-        tenantId: user.tenantId,
-        variantId: line.variantId,
-        locationId: transfer.toLocationId,
-        type: 'TRANSFER_IN',
-        qty: line.qtyDispatched,
-        reference: transfer.id,
-        actorId: user.id,
-        idempotencyKey: movementKey(opts, 'TRANSFER_IN', index),
-      });
-      if (line.serialNumbers.length) {
+    for (const [index, { line, qty, serials }] of arrived.entries()) {
+      if (qty > 0) {
+        await recordMovement(tx, {
+          tenantId: user.tenantId,
+          variantId: line.variantId,
+          locationId: transfer.toLocationId,
+          type: 'TRANSFER_IN',
+          qty,
+          reference: transfer.id,
+          actorId: user.id,
+          idempotencyKey: movementKey(opts, 'TRANSFER_IN', index),
+        });
+      }
+      if (serials.length) {
         await tx.serial.updateMany({
-          where: { tenantId: user.tenantId, serialNumber: { in: line.serialNumbers } },
+          where: { tenantId: user.tenantId, serialNumber: { in: serials } },
           data: {
             status: isServiceCentre ? 'AT_SERVICE_CENTRE' : 'IN_STOCK',
             locationId: transfer.toLocationId,
           },
         });
       }
-      await tx.transferLine.update({ where: { id: line.id }, data: { qtyReceived: line.qtyDispatched } });
+      await tx.transferLine.update({ where: { id: line.id }, data: { qtyReceived: qty } });
     }
 
     const received = await tx.transfer.update({
@@ -203,6 +248,7 @@ export async function receiveTransfer(
         status: 'RECEIVED',
         receivedById: user.id,
         receivedAt: new Date(),
+        shortfallReason: short ? shortfallReason : null,
       },
       include: { lines: true },
     });
@@ -211,10 +257,32 @@ export async function receiveTransfer(
   });
 }
 
-/** Stock in transit (transfers not yet received). */
-export function listTransfers(tenantId: string, status?: 'DISPATCHED' | 'RECEIVED') {
+/** The destination manager closes a shortfall with a note (BRD rule 5). Stock does not change. */
+export async function closeShortfall(user: AuthUser, transferId: string, note: string) {
+  return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "Transfer" WHERE id = ${transferId} AND "tenantId" = ${user.tenantId} FOR UPDATE`;
+    const transfer = await tx.transfer.findFirst({ where: { id: transferId, tenantId: user.tenantId } });
+    if (!transfer) throw notFound('Transfer');
+    if (!hasRoleAtLocation(user, transfer.toLocationId, ['ADMIN', 'WAREHOUSE_MANAGER'])) {
+      throw forbidden('Only a manager of the destination can close the shortfall');
+    }
+    if (!transfer.shortfallReason || transfer.shortfallClosedAt) throw conflict('There is no open shortfall');
+    return tx.transfer.update({
+      where: { id: transfer.id },
+      data: { shortfallNote: note, shortfallClosedById: user.id, shortfallClosedAt: new Date() },
+      include: { lines: true },
+    });
+  });
+}
+
+/** Stock in transit (transfers not yet received), or transfers with a shortfall still open. */
+export function listTransfers(tenantId: string, status?: 'DISPATCHED' | 'RECEIVED', openShortfall?: boolean) {
   return prisma.transfer.findMany({
-    where: { tenantId, ...(status ? { status } : {}) },
+    where: {
+      tenantId,
+      ...(status ? { status } : {}),
+      ...(openShortfall ? { shortfallReason: { not: null }, shortfallClosedAt: null } : {}),
+    },
     include: { lines: true, fromLocation: true, toLocation: true },
     orderBy: { dispatchedAt: 'desc' },
   });

@@ -76,6 +76,7 @@ const ROLE_NAV_SECTIONS: Record<DashboardTier, NavSection[]> = {
         { label: 'Receiving', to: '/receiving', accentHex: '#E6B84F', icon: PackageCheck },
         { label: 'Transfers', to: '/transfers', accentHex: '#E8796D', icon: ArrowLeftRight },
         { label: 'Stock Counts', to: '/stock-counts', accentHex: '#E7DDF2', icon: ClipboardCheck },
+        { label: 'Stock Controls', to: '/stock-controls', accentHex: '#E7DDF2', icon: ClipboardCheck },
       ],
     },
     {
@@ -110,6 +111,7 @@ const ROLE_NAV_SECTIONS: Record<DashboardTier, NavSection[]> = {
         { label: 'Receiving', to: '/receiving', accentHex: '#DCEFE2', icon: PackageCheck },
         { label: 'Transfers', to: '/transfers', accentHex: '#E6B84F', icon: ArrowLeftRight },
         { label: 'Stock Counts', to: '/stock-counts', accentHex: '#E7DDF2', icon: ClipboardCheck },
+        { label: 'Stock Controls', to: '/stock-controls', accentHex: '#E7DDF2', icon: ClipboardCheck },
         {
           label: 'Discrepancies',
           to: '/stock-counts?filter=discrepancies',
@@ -149,6 +151,7 @@ const ROLE_NAV_SECTIONS: Record<DashboardTier, NavSection[]> = {
         { label: 'Receive Stock', to: '/receiving', accentHex: '#398F88', icon: PackageCheck },
         { label: 'Transfer Requests', to: '/transfers', accentHex: '#E99548', icon: ArrowLeftRight },
         { label: 'Stock Counts', to: '/stock-counts', accentHex: '#EEE9F8', icon: ClipboardCheck },
+        { label: 'Stock Controls', to: '/stock-controls', accentHex: '#EEE9F8', icon: ClipboardCheck },
         { label: 'Damaged Products', to: '/service-centre', accentHex: '#E8796D', icon: Wrench },
       ],
     },

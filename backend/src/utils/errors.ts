@@ -22,6 +22,8 @@ export const forbidden = (msg = 'You do not have permission for this action') =>
   new HttpError(403, 'FORBIDDEN', msg);
 export const notFound = (what: string) => new HttpError(404, 'NOT_FOUND', `${what} not found`);
 export const conflict = (msg: string, details?: unknown) => new HttpError(409, 'CONFLICT', msg, details);
+export const duplicateRequest = () =>
+  new HttpError(409, 'DUPLICATE_REQUEST', 'This request was already processed (same Idempotency-Key)');
 export const unprocessable = (msg: string, details?: unknown) =>
   new HttpError(422, 'UNPROCESSABLE_ENTITY', msg, details);
 
