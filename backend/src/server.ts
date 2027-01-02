@@ -9,6 +9,7 @@ import { importsLifecycle, importsRouter } from './modules/imports/routes.js';
 import { itemsRouter } from './modules/items/routes.js';
 import { ledgerRouter } from './modules/ledger/routes.js';
 import { organisationRouter } from './modules/organisation/routes.js';
+import { receivingRouter } from './modules/receiving/routes.js';
 import { serviceReturnsRouter } from './modules/service-returns/routes.js';
 import { transfersRouter } from './modules/transfers/routes.js';
 import { errorHandler } from './utils/errors.js';
@@ -29,6 +30,7 @@ export function createApp() {
   app.use('/api/items', itemsRouter);
   app.use('/api/imports', importsRouter);
   app.use('/api/ledger', ledgerRouter);
+  app.use('/api/v1', receivingRouter);
   app.use('/api/transfers', transfersRouter);
   app.use('/api/counts', countsRouter);
   app.use('/api/service-returns', serviceReturnsRouter);

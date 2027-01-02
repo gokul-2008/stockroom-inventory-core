@@ -165,6 +165,7 @@ model User {
   serviceOrderEvents    ServiceOrderEvent[]
   purchaseOrdersCreated PurchaseOrder[]     @relation("PO_CreatedBy")
   receiptsReceived      GoodsReceipt[]      @relation("Receipt_ReceivedBy")
+  receiptsSubmitted     GoodsReceipt[]      @relation("Receipt_SubmittedBy")
   receiptsApproved      GoodsReceipt[]      @relation("Receipt_ApprovedBy")
   receiptsRejected      GoodsReceipt[]      @relation("Receipt_RejectedBy")
   importJobsUploaded    ImportJob[]         @relation("ImportJob_UploadedBy")
@@ -474,6 +475,8 @@ model GoodsReceipt {
   receivedById    String
   receivedBy      User               @relation("Receipt_ReceivedBy", fields: [tenantId, receivedById], references: [tenantId, id], onDelete: Restrict)
   receivedAt      DateTime           @default(now())
+  submittedById   String?
+  submittedBy     User?              @relation("Receipt_SubmittedBy", fields: [tenantId, submittedById], references: [tenantId, id], onDelete: Restrict)
   submittedAt     DateTime?
   approvedById    String?
   approvedBy      User?              @relation("Receipt_ApprovedBy", fields: [tenantId, approvedById], references: [tenantId, id], onDelete: Restrict)
@@ -528,8 +531,9 @@ model GoodsReceiptSerial {
   serialId      String?
   serial        Serial?          @relation(fields: [tenantId, serialId, variantId], references: [tenantId, id, variantId], onDelete: Restrict)
   createdAt     DateTime         @default(now())
+  releasedAt    DateTime?
 
-  @@unique([tenantId, serialNumber])
+  @@index([tenantId, serialNumber])
   @@unique([tenantId, serialId, variantId])
   @@index([receiptLineId])
   @@index([tenantId, receiptLineId])

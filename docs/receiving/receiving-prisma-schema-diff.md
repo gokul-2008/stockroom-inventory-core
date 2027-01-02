@@ -158,14 +158,16 @@ model GoodsReceipt {
   status          GoodsReceiptStatus @default(DRAFT)
   idempotencyKey  String?
   receivedById    String
-  receivedBy      User               @relation("Receipt_ReceivedBy", fields: [receivedById], references: [id])
+  receivedBy      User               @relation("Receipt_ReceivedBy", fields: [tenantId, receivedById], references: [tenantId, id], onDelete: Restrict)
   receivedAt      DateTime           @default(now())
+  submittedById   String?
+  submittedBy     User?              @relation("Receipt_SubmittedBy", fields: [tenantId, submittedById], references: [tenantId, id], onDelete: Restrict)
   submittedAt     DateTime?
   approvedById    String?
-  approvedBy      User?              @relation("Receipt_ApprovedBy", fields: [approvedById], references: [id])
+  approvedBy      User?              @relation("Receipt_ApprovedBy", fields: [tenantId, approvedById], references: [tenantId, id], onDelete: Restrict)
   approvedAt      DateTime?
   rejectedById    String?
-  rejectedBy      User?              @relation("Receipt_RejectedBy", fields: [rejectedById], references: [id])
+  rejectedBy      User?              @relation("Receipt_RejectedBy", fields: [tenantId, rejectedById], references: [tenantId, id], onDelete: Restrict)
   rejectedAt      DateTime?
   rejectionReason String?
 
@@ -214,8 +216,9 @@ model GoodsReceiptSerial {
   serialId      String?
   serial        Serial?          @relation(fields: [tenantId, serialId, variantId], references: [tenantId, id, variantId], onDelete: Restrict)
   createdAt     DateTime         @default(now())
+  releasedAt    DateTime?
 
-  @@unique([tenantId, serialNumber])
+  @@index([tenantId, serialNumber])
   @@unique([tenantId, serialId, variantId])
   @@index([receiptLineId])
   @@index([tenantId, receiptLineId])
@@ -234,6 +237,15 @@ ALTER TABLE "PurchaseOrderLine"
 ALTER TABLE "GoodsReceipt"
   ADD CONSTRAINT "GoodsReceipt_approver_differs_from_receiver"
   CHECK ("approvedById" IS NULL OR "approvedById" <> "receivedById");
+
+-- Project-specific separation-of-duties rule (not an explicit BRD requirement); NULL submittedById preserves legacy receipts.
+ALTER TABLE "GoodsReceipt"
+  ADD CONSTRAINT "GoodsReceipt_approver_differs_from_submitter"
+  CHECK ("approvedById" IS NULL OR "submittedById" IS NULL OR "approvedById" <> "submittedById");
+
+CREATE UNIQUE INDEX "GoodsReceiptSerial_tenantId_active_serialNumber_key"
+  ON "GoodsReceiptSerial"("tenantId", "serialNumber")
+  WHERE "releasedAt" IS NULL;
 
 ALTER TABLE "GoodsReceipt"
   ADD CONSTRAINT "GoodsReceipt_approved_requires_approver"
